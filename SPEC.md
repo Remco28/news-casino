@@ -1,237 +1,110 @@
-# News Casino — Architecture & Implementation Spec
+# News Casino — Architecture & Implementation Spec (v1 Final)
 
-## 1. Overview
-
-**News Casino** is a two-part personal news system designed to turn daily news into a finite, offline-first, tactile ritual on the **Panic Playdate** handheld, backed by an automated home-server pipeline and a static **GitHub Pages** web reader.
-
-* **Backend (Home Server):** A scheduled Python pipeline fetches RSS feeds, extracts full article text, clusters duplicate coverage, and uses an LLM to synthesize fact-based, low-bias, anti-clickbait stories (~30/day). It publishes static JSON files to GitHub Pages.
-* **Playdate Client (Lua SDK):** Syncs a lightweight JSON feed over Wi-Fi on launch, immediately disables Wi-Fi, caches stories locally, and presents them through tactile casino games (News Roulette, Headline Craps). Stories are read-once (deleted on dismiss) and expire after 14 days.
-* **Companion Web Reader (GitHub Pages):** A single-file static HTML reader that displays the full synthesized articles and original source links. Scanning a 1-bit QR code on the Playdate opens the exact story on a phone.
+*Updated after pre-code peer design review (Opus 5.6 + Astra 6.3) and Frank's locked product decisions (2026-12-30).*
 
 ---
 
-## 2. Repository Structure
+## 1. Overview
+
+**News Casino** is a personal daily news system that turns daily news into a finite, offline-first, tactile, read-once ritual on the **Panic Playdate** handheld, backed by an automated home-server pipeline and a static **GitHub Pages** companion web reader.
+
+- **Backend (`pipeline/` on EliteDesk):** Scheduled Python 3.12 pipeline with an authoritative SQLite archive. Fetches curated RSS feeds (SSRF-hardened), triages and clusters duplicates with a fast LLM, extracts full article text via RSS + `trafilatura`, synthesizes dry 1990s AP/Reuters wire stories via a locked-down CLI LLM worker, sanitizes deterministically, and publishes static JSON + HTML to a single-commit orphan `gh-pages` branch.
+- **Companion Web Reader (`web/index.html` → `gh-pages` root):** Zero-build mobile-first static broadsheet hosted at `https://remco28.github.io/news-casino/` (`noindex, nofollow`). Scanning a Playdate QR code opens that exact synthesized article and its verified original source links.
+- **Playdate Client (`playdate/source/`):** Pure-Lua Playdate SDK 3.1.2 app with a **Daily Shoe** (~30 today's stories) plus **Back Issues** (days 2–14), 3–6h auto-sync cooldown, append-only clock-independent dismissal history, zero-scroll wire cards with on-demand built-in QR handoff, and **three tactile casino games**: **News Roulette**, **Headline Craps**, and **Headline Slots**.
+
+---
+
+## 2. Canonical Topics & v1 Casino Games
+
+Six canonical topics shared across feeds, LLM schemas, all three Playdate games, and the Web Reader:
+
+| Topic | Code | Craps 2d6 Rolls | Ways / 36 | Roulette Fill | Slots Icon |
+|---|---|---|---|---|---|
+| `World` | `WLD` | `7`, `3` | 8 (22.2%) | Diagonal stripe | Globe |
+| `Business` | `BIZ` | `8`, `10` | 8 (22.2%) | Checker 2x2 | Briefcase / Chart |
+| `Tech` | `TCH` | `6`, `11` | 7 (19.4%) | Crosshatch | Microchip |
+| `Science` | `SCI` | `9` | 4 (11.1%) | Sparse dots | Atom / Flask |
+| `Culture` | `CUL` | `5` | 4 (11.1%) | Horizontal stripe | Mask / Book |
+| `Sports` | `SPT` | `4` | 3 (8.3%) | Vertical stripe | Trophy / Ball |
+| *(Wildcard)* | `WLD*` | `2`, `12` | 2 (5.6%) | *(Craps only)* | *(n/a)* |
+
+---
+
+## 3. Repository Structure
 
 ```text
 news-casino/
 ├── pipeline/
-│   ├── config.yaml              # LLM provider toggle, target volume, repo settings
-│   ├── feeds.yaml               # RSS sources, default topics, per-feed caps
+│   ├── config.yaml              # Provider config, model tiers, limits, URLs
+│   ├── feeds.yaml               # Curated RSS feeds across 6 topics with allowed_hosts
 │   ├── prompts/
-│   │   ├── pass1_cluster.txt    # Triage, dedupe, and cluster prompt
-│   │   └── pass2_synthesize.txt # Multi-source anti-bias wire-service prompt
-│   ├── llm_adapter.py           # Swappable adapter: Claude CLI, Codex CLI, Gemini API
-│   ├── extractor.py             # 3-tier full-text extraction waterfall
-│   ├── fetch_and_build.py       # Main orchestrator (ingest -> LLM -> prune -> write)
-│   ├── run_daily.sh             # Cron/systemd wrapper: runs script + publish
-│   └── requirements.txt         # feedparser, trafilatura, pyyaml, requests
-├── docs/                        # GitHub Pages root
-│   ├── index.html               # Single-file static web reader (#story-id deep links)
-│   ├── playdate.json            # Lightweight minified 14-day rolling feed for Playdate
-│   ├── web.json                 # Full 14-day rolling feed with articles & source URLs
-│   └── status.json              # Pipeline health log (per-feed success/fail metrics)
-└── playdate/
-    └── source/
-        ├── pdxinfo              # App metadata (name, author, bundleID, version)
-        ├── main.lua             # Entry point, update loop, lobby, lifecycle hooks
-        ├── sync.lua             # Non-blocking launch Wi-Fi fetch, split datastore cache
-        ├── reader.lua           # Blurb view, footer, delete-on-dismiss
-        ├── qrcode.lua           # Thin async wrapper around playdate.graphics.generateQRCode
-        └── games/
-            ├── roulette.lua     # Crank-driven wheel, dynamic slices, friction & ticks
-            └── craps.lua        # Accelerometer dice roll mapped to topic bell curve
+│   │   ├── pass1_cluster.txt    # Triage, intra-day & 3-day cross-day dedupe, clustering
+│   │   └── pass2_synthesize.txt # Multi-source anti-bias AP/Reuters wire-desk prompt
+│   ├── db.py                    # Authoritative SQLite archive, URL history (180d), backups
+│   ├── schemas.py               # JSON Schemas, ASCII + currency normalization, secret scanner
+│   ├── extractor.py             # SSRF-safe HTTP fetcher, RSS ingestion (72h cutoff), trafilatura
+│   ├── llm_adapter.py           # Swappable Provider interface: claude_cli (+ gated codex_cli)
+│   ├── fetch_and_build.py       # CLI: init, generate, export, publish, seed-fixtures, status
+│   ├── run_daily.sh             # flock lockfile + generate + export + orphan gh-pages publish
+│   └── requirements.txt         # feedparser, trafilatura, pyyaml, requests, pytest
+├── deploy/
+│   ├── news-casino.service      # System-level systemd service (dedicated service/LLM users)
+│   └── news-casino.timer        # Daily timer (05:30 local, Persistent=true)
+├── web/
+│   └── index.html               # Single-file static mobile-first broadsheet (noindex, CSP)
+├── playdate/
+│   ├── build.sh                 # WSL helper: compile with Linux pdc + stage for Windows Simulator
+│   └── source/
+│       ├── pdxinfo              # Bundle metadata
+│       ├── main.lua             # Scene manager, Lobby (Daily Shoe / Back Issues), System Menu
+│       ├── store.lua            # Epoch offset, edition cache, append-only dismissed.log, Undo
+│       ├── sync.lua             # Cooldown + playdate.update() HTTPS state machine + deviceWillLock
+│       ├── audio.lua            # Synthesized ticks, dice clatter, slot reel locks, chimes
+│       ├── reader.lua           # Zero-scroll wire card (scroll fallback), [A] Done [B] Keep [Up] QR
+│       ├── qrcode.lua           # On-demand CoreLibs/qrcode overlay with quiet zone
+│       └── games/
+│           ├── roulette.lua     # Screen-aligned filled slices, 24 pegs, spring flapper, dt physics
+│           ├── craps.lua        # Accelerometer delta shake + A fallback, balanced 2d6 odds, Wildcard
+│           └── slots.lua        # Crank-pull 3-reel one-armed bandit with 6 custom 1-bit icons
+├── fixtures/                    # Shared synthetic editions (30-story, 420-story, edge cases)
+└── tests/                       # pytest unit & integration tests + Lua logic tests
 ```
 
 ---
 
-## 3. Data Schemas
+## 4. Data Contracts & Size Budgets
 
-### `pipeline/feeds.yaml`
-
-```yaml
-settings:
-  target_daily_stories: 30
-  retention_days: 14
-  web_base_url: "https://remco28.github.io/news-casino/"
-
-feeds:
-  - name: "BBC World"
-    url: "https://feeds.bbci.co.uk/news/world/rss.xml"
-    topic: "World"
-    max_per_run: 4
-  - name: "Ars Technica"
-    url: "https://feeds.arstechnica.com/arstechnica/index"
-    topic: "Tech"
-    max_per_run: 3
-  - name: "Quanta Magazine"
-    url: "https://api.quantamagazine.org/feed/"
-    topic: "Science"
-    max_per_run: 5
-```
-
-### `docs/playdate.json` (Lightweight — Playdate Client)
-
-Minified JSON for Playdate's 16MB RAM. Plain ASCII only in `headline` and `blurb`. Short story IDs keep QR codes low-density and fast to scan.
-
-```json
-{
-  "generated_at": 1766750400,
-  "web_base_url": "https://remco28.github.io/news-casino/",
-  "stories": [
-    {
-      "id": "1226-a1b2",
-      "topic": "Science",
-      "headline": "Perseverance Rover Finds Organic Carbon in Jezero Crater",
-      "blurb": "NASA scientists confirmed organic carbon molecules in rock samples collected from an ancient river delta on Mars. The finding does not prove past life, as non-biological processes can also form these compounds.",
-      "sources": "BBC, NPR, Quanta",
-      "timestamp": 1766746800
-    }
-  ]
-}
-```
-
-### `docs/web.json` (Full — Web Reader)
-
-Keyed by story `id` for fast `#<story-id>` hash lookups.
-
-```json
-{
-  "generated_at": 1766750400,
-  "stories": {
-    "1226-a1b2": {
-      "id": "1226-a1b2",
-      "topic": "Science",
-      "headline": "Perseverance Rover Finds Organic Carbon in Jezero Crater",
-      "blurb": "NASA scientists confirmed organic carbon molecules...",
-      "body": [
-        "Paragraph 1 (inverted pyramid lead)...",
-        "Paragraph 2 (supporting facts & cross-referenced details)...",
-        "Paragraph 3 (context or differing viewpoints attributed cleanly)..."
-      ],
-      "sources": [
-        { "name": "BBC", "url": "https://www.bbc.com/..." },
-        { "name": "NPR", "url": "https://www.npr.org/..." }
-      ],
-      "timestamp": 1766746800
-    }
-  }
-}
-```
-
-### `docs/status.json` (Pipeline Health)
-
-```json
-{
-  "last_run": 1766750400,
-  "stories_added": 28,
-  "total_active_stories": 395,
-  "llm_provider": "claude_cli",
-  "feeds": [
-    { "name": "BBC World", "fetched": 4, "extracted": 4, "failed": 0, "error": null }
-  ]
-}
-```
+- **Story ID:** Permanent `YYMMDD-<8hex>` (e.g., `261230-a1b2c3d4`, 15 chars), assigned once when accepted in SQLite and never mutated across re-exports or retries. QR URL `https://remco28.github.io/news-casino/#261230-a1b2c3d4` is 54 chars (fits QR Version 4-L cleanly on 400×240).
+- **Timestamps:** Integer UTC Unix seconds in JSON (`generated_at`, `edition_at`, `timestamp`). Playdate converts via `PLAYDATE_EPOCH_OFFSET = 946684800`.
+- **ASCII & Currency Normalization:** Playdate `headline` (<= 55 chars), `blurb` (200–260 chars, hard cap 280), `sources` (<= 48 chars), and `topic` are strictly printable ASCII (`0x20`–`0x7E`) with explicit currency mapping (`£` → `GBP `, `€` → `EUR `, `¥` → `JPY `) before transliteration so facts are never corrupted.
+- **Edition Projection:** `playdate.json` (minified, <= 450 stories) and `web.json` (keyed by story ID + `order` array, full 2–4 paragraph `body` and verified `{name, url}` sources) are both derived from SQLite. `edition_at` updates only when stories are added so clients can flag stale servers independently of `last_sync`.
 
 ---
 
-## 4. Backend Pipeline Specification
+## 5. Backend Security, Reliability & Publishing
 
-### A. Ingestion & 3-Tier Extraction Waterfall (`extractor.py`)
-
-1. **RSS Standardization:** Parse all feeds in `feeds.yaml` via `feedparser`, respecting each feed's `max_per_run` and skipping URLs already processed in the last 14 days.
-2. **Full-Text Extraction (run only on selected Pass 1 clusters):**
-   * **Tier 1 (Native RSS):** If the RSS entry's `content`/`summary` exceeds 500 characters of clean text, use it directly.
-   * **Tier 2 (`trafilatura`):** Fetch the URL and extract main article body via `trafilatura.extract()`.
-   * **Tier 3 (Jina Reader Fallback):** If Tier 2 returns empty or fails, fetch `https://r.jina.ai/<article_url>` (with polite pacing / `429` handling).
-   * **Failure Handling:** If all 3 tiers fail (e.g., hard paywall), log the failure to `status.json` and skip gracefully without crashing.
-
-### B. Two-Pass LLM Pipeline & Swappable Adapter (`llm_adapter.py`)
-
-Implement `call_llm(prompt, model_tier="fast"|"smart", json_schema=None)` supporting:
-
-* **`claude_cli` (Default):** Shells out to `claude -p` (piping prompt via stdin, `--output-format json`, `--json-schema`, tools disabled and isolated cwd for prompt-injection safety; do **not** use `--bare` so subscription login is preserved).
-  * `fast` -> Haiku (Pass 1)
-  * `smart` -> Sonnet (Pass 2)
-* **`codex_cli`:** Shells out to `codex exec` in non-interactive read-only mode with isolated cwd.
-* **`gemini_api` (Optional fallback):** Uses `google-genai` SDK with structured JSON output.
-
-**Pass 1 — Triage & Clustering (`fast` model):**
-* Input: All candidate `(url, source_name, topic, raw_title, rss_teaser)` plus recent (~3 days) published headlines to avoid cross-day duplicate coverage.
-* Task: Group duplicate coverage of the same event into clusters, drop fluff/listicles/already-covered rehashes, and select up to `target_daily_stories` (30) clusters balanced across topics.
-
-**Pass 2 — Multi-Source Synthesis & Rewriting (`smart` model):**
-* Input: Full extracted text of all 1–3 articles in a cluster.
-* Task: Cross-check facts across sources, resolve or explicitly note disagreements, and output both the Playdate `blurb` and the web `body`.
-* Post-processing in Python: deterministically normalize punctuation to plain ASCII (`'`, `"`, `-`) and enforce length limits before writing `playdate.json`.
-
-### C. Editorial & Anti-AI Style Guide (`pass2_synthesize.txt`)
-
-* **Voice:** 1990s AP / Reuters wire desk. Dry, concrete, attribution-heavy.
-* **Structure:** Strict inverted pyramid (who, what, when, where in sentence 1). No throat-clearing intros (*"In a major development..."*) and **no wrap-up/conclusion sentences** (*"Only time will tell..."*, *"This marks a pivotal shift..."*). Stop when the facts end.
-* **Anti-Clickbait:** Ignore sensational original headlines. Write a factual headline (< 55 chars) stating the actual outcome.
-* **Banned Vocabulary:** Explicitly ban *delve, underscore, landscape, tapestry, pivotal, multifaceted, testament, sparks debate, raises questions, poised to, slams, blasts, touts,* and the *"not just X, but Y"* construction.
-* **Playdate Formatting:** `blurb` strictly **plain ASCII** (straight quotes `' "`, standard hyphens `-`, no em-dashes or emojis).
-
-### D. Pruning & Deployment (`run_daily.sh`)
-
-* Guard with a lockfile (`flock`) against overlapping runs.
-* Merge new stories into existing `playdate.json` and `web.json`, pruning entries older than 14 days (1,209,600 seconds).
-* Write minified `playdate.json`, `web.json`, and `status.json`.
-* Publish to GitHub Pages (prefer a dedicated `gh-pages` branch or squashed data history to avoid bloating main repo history).
+1. **Prompt-Injection Isolation:** Run CLI LLM subprocesses under a dedicated unprivileged Linux user (`nc-llm`) with zero access to personal home files, SSH keys, or the repo-scoped GitHub deploy key. Pass 1 and Pass 2 both use `claude -p --tools "" --strict-mcp-config --disable-slash-commands --no-session-persistence --permission-prompts none --output-format json --json-schema <schema>` from an empty temp directory. `codex_cli` stays behind a verified isolation/canary gate before unattended use. Python owns all IDs, timestamps, and source URLs (attaching only sources that actually extracted) and scans output for secret/PII strings before publishing.
+2. **SSRF Protection:** Curated feeds declare `allowed_hosts`. Fetcher disables automatic redirects, validates each hop (max 3), rejects private/loopback/link-local/reserved IPv4 & IPv6 addresses, enforces streamed decompressed byte limits (2 MB articles / 5 MB feeds) and elapsed timeouts.
+3. **Fail-Closed Archive & Zero-Bloat Publishing:** Require explicit `init` for a fresh archive; otherwise abort rather than force-pushing an empty site. Enforce a 72h RSS freshness cutoff and 180-day URL history so slow feeds never resurface as new. Separate `generate` from `publish`; `run_daily.sh` stages `web/index.html`, `playdate.json`, `web.json`, `status.json`, and `.nojekyll` into a temp repo and force-pushes a single-commit orphan `gh-pages` branch using a GitHub noreply commit author and repo-scoped deploy key.
+4. **Unattended Run Budget:** System-level `systemd` timer (`After=network-online.target`, `RuntimeMaxSec=45m`, lockfile in service runtime dir), Pass 1 retry + deterministic fallback, auth/provider circuit breaker (stop after auth error or 3 consecutive failures, publish whatever succeeded).
 
 ---
 
-## 5. Playdate App Specification (Lua SDK)
+## 6. Companion Web Reader (`web/index.html`)
 
-### A. Sync, Storage & Lifecycle (`sync.lua`)
-
-* **Epoch Handling:** `playdate.getSecondsSinceEpoch()` uses **2000-01-01 UTC**; add `946684800` when comparing against Unix timestamps in `playdate.json`.
-* **Split Datastore Persistence:**
-  * `stories`: Cached array of downloaded stories (written only on sync/prune).
-  * `seen_ids` + `etag`: Tiny rolling dictionary `{ [id] = timestamp }` (pruned after 21 days) plus saved HTTP `ETag`, fast to write on dismiss without flash-I/O stutters.
-* **Non-Blocking Launch Sync:**
-  1. Load local `stories` and `seen_ids`, prune expired entries immediately so the lobby is usable right away.
-  2. In the background, enable Wi-Fi and issue a single HTTPS GET via `playdate.network.https.new(host, 443, reason)` sending `If-None-Match` when an `ETag` is cached.
-  3. Accumulate response chunks in a table + `table.concat`, drain `getBytesAvailable()` in `setRequestCompleteCallback`, decode inside `pcall`, save on `200` (skip on `304`), and **immediately disable Wi-Fi** (`playdate.network.setEnabled(false)`).
-  4. If offline, denied, or timed out, fail silently and keep using locally cached stories.
-* **Read-Once Rule:** Mark a story as read/seen **on dismiss (pressing B)**, not on open. Provide a `"Keep Unread"` escape hatch in `playdate.getSystemMenu()`. Save state in `playdate.gameWillTerminate()` and `playdate.deviceWillSleep()`.
-
-### B. Games (`games/`)
-
-* **Lobby (`main.lua`):** Clean 1-bit menu to choose between **News Roulette** and **Headline Craps** (with unread story count and non-blocking sync badge). If unread count is 0, show an "All Caught Up" screen with a manual "Sync Now" option.
-* **News Roulette (`roulette.lua`):**
-  * Dynamically slice the wheel into `N` wedges based on topics that currently have `> 0` unread stories (weighted by unread count with a minimum readable slice angle).
-  * Differentiate wedges using labels and distinct 1-bit dithering patterns.
-  * Read `playdate.getCrankChange()` to impart angular velocity; apply friction decay with a springy top flapper and synthesized tick sound as each wedge peg passes the pointer. When velocity stops, open a random unread story from the winning topic.
-* **Headline Craps (`craps.lua`):**
-  * Enable accelerometer only while in this scene (`playdate.startAccelerometer()` on enter, `playdate.stopAccelerometer()` on exit), with an A-button fallback.
-  * Detect shakes via acceleration delta (`|a - a_prev|`) to roll two 6-sided dice (`2–12`).
-  * Map the 2d6 bell curve to topics by volume:
-    * Common rolls (`6, 7, 8`) -> High-volume topics (e.g., World, Tech, Business).
-    * Medium rolls (`4, 5, 9, 10`) -> Mid-volume topics (e.g., Science, Sports, Culture).
-    * Rare rolls (`2, 3, 11, 12`) -> Slow/Wildcard topics or "Jackpot" (picks any random unread story).
-  * If a rolled topic has 0 unread stories, gracefully fall back to the nearest populated topic.
-
-### C. Story Reader & "Read on Phone" QR Code (`reader.lua`, `qrcode.lua`)
-
-* **Layout:** Bold headline at top, blurb in the middle (crank-scrollable when needed), subtle footer at the bottom (`BBC, NPR · 2d ago` + `[A] QR  [B] Done`).
-* **QR Code View:** Kick off `playdate.graphics.generateQRCode("<web_base_url>#<story.id>", size, callback)` asynchronously as soon as the story opens (canceling its timer on dismiss) so pressing **A** displays a crisp centered 1-bit QR code immediately. Pressing **A** or **B** returns to the story.
-* **Dismiss:** Pressing **B** adds `story.id` to `seen_ids`, saves the tiny `seen_ids` datastore, removes the story from the in-memory unread pool, and returns to the active casino game.
+- Self-contained single HTML file with embedded CSS + vanilla JS, zero external network dependencies, mobile-first broadsheet styling, automatic light/dark mode, `<meta name="robots" content="noindex, nofollow">`, and restrictive CSP.
+- Safe DOM rendering via `createElement` + `textContent`; source URLs verified through `new URL()` for `http:`/`https:`.
+- `#<story-id>` deep linking with `cache: "no-cache"` retry on miss so CDN caching never falsely marks today's story expired; clean expired-story screen + chronological browse view filterable by the 6 topics + collapsible Pipeline Health drawer (`./status.json`) with stale-edition warning.
 
 ---
 
-## 6. Companion Web Reader (`docs/index.html`)
+## 7. Playdate Client (`playdate/source/`)
 
-* Single self-contained HTML file (embedded CSS + vanilla JS, no build step).
-* Fetches `./web.json` on load.
-* **Deep Linking:** Checks `window.location.hash` (`#<story-id>`). If present, opens that exact synthesized article immediately in a clean, ad-free reading view with clickable original source links at the bottom and a "Back to All Stories" button.
-* **Browse Mode:** If no hash is present, displays a calm, chronological newspaper view filterable by topic, plus a subtle link to view `status.json` health.
-
----
-
-## 7. Implementation Order
-
-1. **Phase 1 — Backend & Schemas:** Build `feeds.yaml`, `extractor.py`, `llm_adapter.py` (Claude CLI + Codex CLI), and `fetch_and_build.py`. Run locally to generate real `playdate.json`, `web.json`, and `status.json`.
-2. **Phase 2 — Web Reader:** Build `docs/index.html`, verify `#<story-id>` deep linking locally, and enable GitHub Pages.
-3. **Phase 3 — Playdate Core:** Build `sync.lua`, `reader.lua`, and `qrcode.lua` in the Playdate Simulator against the live GitHub Pages `playdate.json`.
-4. **Phase 4 — Casino Games:** Implement `roulette.lua` (crank physics + ticks) and `craps.lua` (accelerometer + bell-curve mapping), then sideload `.pdx` to the Playdate.
+- **Daily Shoe + Back Issues:** Lobby defaults to the newest edition's unread stories (**Daily Shoe**, ~30 stories) so Frank hits a crisp **"Table's Closed"** ending each day, with an easy toggle to **Back Issues** (days 2–14 unread stories) when desired.
+- **Sync & Lifecycle:** Immediate offline launch into Lobby with cached data. Auto-sync runs only if last successful sync is older than 4 hours (manual **"Sync Now"** in Lobby/System Menu always runs). Network connection creation happens strictly from `playdate.update()` (never inside `setEnabled` or input/menu callbacks so OS permission yields succeed). Bounded chunk reads (`<= getBytesAvailable()`, max 64 KB), `Accept-Encoding: identity`, `getError()` + HTTP status + `schema_version` validation, Wi-Fi disabled *before* decode, and pending edition swap deferred until Lobby. Full teardown in `deviceWillLock()`, `deviceWillSleep()`, and `gameWillTerminate()`.
+- **Clock-Independent Read-Once Persistence:** Edition stored in `stories` datastore; dismissals appended to tiny `dismissed.log` (~16 bytes/story) and pruned only against validated server `generated_at`. Supports `"Undo last Done"` in System Menu.
+- **Story Reader & QR:** Zero-scroll wire card (200–260 chars, automatic crank/D-pad scroll fallback on overflow), `*`/`_` markup escaping, **`[A] Done`**, **`[B] Keep Unread`**, **`[Up/Right] QR`**, plus scene-entry button debounce. On-demand `CoreLibs/qrcode` generation (`playdate.timer.updateTimers()` pumped every frame) centered on white with >= 4-module quiet zone and caption beside the code, using hardcoded `https://remco28.github.io/news-casino/` base URL.
+- **Three Casino Games:**
+  - **News Roulette:** Screen-aligned `fillEllipseInRect` + 6 distinct `setPattern` fills (zero rotation shimmer), 24 evenly spaced pegs, springy top flapper, right-side topic legend highlighting the active slice, `dt`-scaled crank velocity + A-button fallback, minimum launch threshold.
+  - **Headline Craps:** Accelerometer delta shake (`startAccelerometer`/`stopAccelerometer` strictly scoped to scene + lock/unlock) + A-button fallback, animated 2d6 dice, balanced 6-topic bell curve (`7,3 / 8,10 / 6,11 / 9 / 5 / 4` + Wildcard `2,12`), clean random Wildcard when rolled topic is empty.
+  - **Headline Slots:** Crank-pull lever + A-button fallback, 3 reels locking left-to-right with 6 custom 1-bit pixel topic icons; 3-of-a-kind or 2-of-a-kind deals a story from the matched topic ("JACKPOT!"), while a 3-way mismatch lets you pick any of the 3 landed topics (`Left / Up / Right`, or `A` for center).

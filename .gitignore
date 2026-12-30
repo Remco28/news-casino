@@ -5,6 +5,10 @@ __pycache__/
 venv/
 *.egg-info/
 
+# Pipeline runtime state & local build outputs
+pipeline/state/
+site_build/
+
 # Environment & secrets
 .env
 .env.*
@@ -13,6 +17,7 @@ venv/
 *.pdx/
 *.pdx.zip
 playdate/build/
+playdate/source/demo_stories.json
 
 # OS & editor
 .DS_Store

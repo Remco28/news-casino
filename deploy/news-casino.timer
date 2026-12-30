@@ -1,0 +1,13 @@
+# System-level systemd timer (install to /etc/systemd/system/news-casino.timer)
+# Enable with: sudo systemctl daemon-reload && sudo systemctl enable --now news-casino.timer
+
+[Unit]
+Description=Run News Casino Daily Wire Pipeline at 05:30 local time
+
+[Timer]
+OnCalendar=*-*-* 05:30:00
+RandomizedDelaySec=120
+Persistent=true
+
+[Install]
+WantedBy=timers.target

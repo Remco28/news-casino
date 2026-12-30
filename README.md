@@ -1,11 +1,44 @@
 # News Casino
 
-An offline-first daily news ritual and tactile casino game collection for the **Panic Playdate**, backed by an automated RSS + LLM wire-desk pipeline and a static GitHub Pages companion reader.
+An offline-first daily news ritual and tactile 3-game casino collection for the **Panic Playdate**, backed by an automated RSS + LLM wire-desk pipeline and a static GitHub Pages companion web reader.
 
-See [SPEC.md](./SPEC.md) for the full architecture, data schemas, editorial guide, and phased implementation plan.
+See [SPEC.md](./SPEC.md) for the full architecture, data contracts, security boundaries, and hardware design.
 
 ## Components
 
-- `pipeline/` — Scheduled Python backend that fetches RSS feeds, extracts full article text, clusters duplicates, synthesizes dry AP/Reuters-style stories, and publishes static JSON feeds.
-- `docs/` — GitHub Pages static companion web reader (`index.html`) plus rolling 14-day JSON feeds (`playdate.json`, `web.json`, `status.json`).
-- `playdate/` — Pure-Lua Playdate SDK app featuring launch-only Wi-Fi sync, read-once story deletion, crank-driven **News Roulette**, accelerometer **Headline Craps**, and built-in QR handoff to the web reader.
+- `pipeline/` — Python 3.12 backend with an authoritative SQLite archive (`news.sqlite3`), SSRF-hardened RSS + `trafilatura` extraction, Pass 1 clustering + Pass 2 dry AP/Reuters synthesis via locked-down `claude -p`, and single-commit orphan `gh-pages` publishing.
+- `web/index.html` — Single-file mobile-first static broadsheet (`noindex, nofollow`, strict CSP, `textContent`-only rendering, `#<story-id>` QR deep links, topic filters, and pipeline health drawer).
+- `playdate/` — Pure-Lua Playdate SDK 3.1.2 app featuring **Daily Shoe + Back Issues**, 4-hour auto-sync cooldown, append-only clock-independent `dismissed.log`, zero-scroll wire cards (`[A] Done`, `[B] Keep`, `[Up/Right] QR`), on-demand built-in QR handoff, and three games: **News Roulette**, **Headline Craps**, and **Headline Slots**.
+
+## Quick Start (WSL + Windows Simulator)
+
+```bash
+# 1. Run backend tests & seed synthetic fixtures + local site_build/
+.venv/bin/pytest -v
+.venv/bin/python -m pipeline.fetch_and_build seed-fixtures
+
+# 2. Preview the companion web reader locally
+python3 -m http.server -d site_build 8080
+# Open http://localhost:8080
+
+# 3. Compile the Playdate .pdx bundle (and stage/launch Windows Simulator with --sim)
+./playdate/build.sh
+./playdate/build.sh --sim
+```
+
+In the Playdate Simulator (or on hardware), open the System Menu → **Load Demo Wire** to test all three games, the story reader, and QR generation offline immediately.
+
+## Production Pipeline (EliteDesk)
+
+```bash
+# Initialize a fresh SQLite archive explicitly (fail-closed safety)
+.venv/bin/python -m pipeline.fetch_and_build init
+
+# Run a daily generation + export (or use --max-stories 5 for a small smoke test)
+.venv/bin/python -m pipeline.fetch_and_build generate
+
+# Publish exported site_build/ to single-commit orphan gh-pages
+.venv/bin/python -m pipeline.fetch_and_build publish
+```
+
+System-level `systemd` unit templates (`deploy/news-casino.service` and `deploy/news-casino.timer`) include hardening instructions for isolating LLM execution under a dedicated `nc-llm` Unix user separate from the GitHub deploy key.

@@ -1,0 +1,586 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="robots" content="noindex, nofollow" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none';" />
+<title>News Casino — Wire Reader</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  :root {
+    --bg: #f6f3ec;
+    --surface: #fdfcf9;
+    --ink: #171614;
+    --muted: #5a5750;
+    --rule: #d4cec2;
+    --rule-strong: #171614;
+    --accent: #b84b00;
+    --ok: #126e5c;
+    --warn-bg: #fff3dd;
+    --warn-ink: #7a3e00;
+    --serif: Georgia, "Iowan Old Style", "Palatino Linotype", "Times New Roman", serif;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Ubuntu Sans", system-ui, sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #131416;
+      --surface: #1b1d20;
+      --ink: #edeae2;
+      --muted: #9e9a90;
+      --rule: #2e3136;
+      --rule-strong: #edeae2;
+      --accent: #f5821f;
+      --ok: #2ec4b6;
+      --warn-bg: #2e2214;
+      --warn-ink: #f7b267;
+    }
+  }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--sans);
+    font-size: 16px;
+    line-height: 1.62;
+    -webkit-text-size-adjust: 100%;
+  }
+  .wrap {
+    max-width: 680px;
+    margin: 0 auto;
+    padding: 18px 16px 48px;
+  }
+  header.masthead {
+    border-top: 3px solid var(--rule-strong);
+    border-bottom: 1px solid var(--rule-strong);
+    padding: 12px 0 10px;
+    margin-bottom: 16px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .brand {
+    font-family: var(--serif);
+    font-size: 24px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: var(--ink);
+    text-decoration: none;
+  }
+  .dateline {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .stale-banner {
+    background: var(--warn-bg);
+    color: var(--warn-ink);
+    border: 1px solid var(--accent);
+    padding: 9px 12px;
+    margin-bottom: 16px;
+    font-size: 13.5px;
+    font-family: var(--mono);
+  }
+  .filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 18px;
+  }
+  .chip {
+    appearance: none;
+    border: 1px solid var(--rule);
+    background: var(--surface);
+    color: var(--ink);
+    font-family: var(--mono);
+    font-size: 12px;
+    padding: 5px 10px;
+    border-radius: 2px;
+    cursor: pointer;
+  }
+  .chip[aria-pressed="true"] {
+    background: var(--rule-strong);
+    color: var(--bg);
+    border-color: var(--rule-strong);
+    font-weight: 700;
+  }
+  .day-head {
+    font-family: var(--mono);
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    border-bottom: 1px solid var(--rule);
+    padding-bottom: 4px;
+    margin: 22px 0 8px;
+  }
+  .story-row {
+    display: block;
+    text-decoration: none;
+    color: inherit;
+    padding: 12px 0;
+    border-bottom: 1px solid var(--rule);
+  }
+  .story-row:hover .row-hl { text-decoration: underline; }
+  .row-meta {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-family: var(--mono);
+    font-size: 11.5px;
+    color: var(--muted);
+    margin-bottom: 3px;
+  }
+  .topic-tag {
+    color: var(--accent);
+    font-weight: 700;
+    text-transform: uppercase;
+  }
+  .row-hl {
+    font-family: var(--serif);
+    font-size: 19px;
+    font-weight: 700;
+    line-height: 1.28;
+    margin: 0 0 5px;
+  }
+  .row-blurb {
+    margin: 0;
+    font-size: 14.5px;
+    color: var(--muted);
+    line-height: 1.5;
+  }
+
+  /* Article view */
+  .back-btn {
+    appearance: none;
+    border: 1px solid var(--rule);
+    background: var(--surface);
+    color: var(--ink);
+    font-family: var(--mono);
+    font-size: 12.5px;
+    padding: 6px 12px;
+    border-radius: 2px;
+    cursor: pointer;
+    margin-bottom: 16px;
+  }
+  .article-card {
+    background: var(--surface);
+    border: 1px solid var(--rule);
+    padding: 20px 18px;
+  }
+  .article-title {
+    font-family: var(--serif);
+    font-size: 26px;
+    font-weight: 700;
+    line-height: 1.22;
+    margin: 8px 0 12px;
+  }
+  .article-body p {
+    font-family: var(--serif);
+    font-size: 17.5px;
+    line-height: 1.66;
+    margin: 0 0 14px;
+  }
+  .sources-box {
+    margin-top: 20px;
+    padding-top: 14px;
+    border-top: 1px solid var(--rule);
+  }
+  .sources-label {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--muted);
+    text-transform: uppercase;
+    margin: 0 0 8px;
+  }
+  .sources-list {
+    margin: 0;
+    padding-left: 18px;
+  }
+  .sources-list li { margin-bottom: 6px; font-size: 14.5px; }
+  .sources-list a { color: var(--accent); word-break: break-word; }
+
+  .notice-box {
+    background: var(--surface);
+    border: 1px solid var(--rule);
+    padding: 20px 18px;
+  }
+  .notice-box h2 {
+    font-family: var(--serif);
+    font-size: 21px;
+    margin: 0 0 8px;
+  }
+
+  footer.wire-foot {
+    margin-top: 32px;
+    padding-top: 12px;
+    border-top: 1px solid var(--rule);
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--muted);
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .link-btn {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: var(--accent);
+    font-family: var(--mono);
+    font-size: 12px;
+    padding: 0;
+    cursor: pointer;
+    text-decoration: underline;
+  }
+  .health-panel {
+    margin-top: 14px;
+    background: var(--surface);
+    border: 1px solid var(--rule);
+    padding: 14px;
+    font-family: var(--mono);
+    font-size: 12px;
+  }
+  .health-table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 10px;
+  }
+  .health-table th, .health-table td {
+    text-align: left;
+    padding: 5px 6px;
+    border-bottom: 1px solid var(--rule);
+  }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="masthead">
+    <a class="brand" href="#">News Casino</a>
+    <span class="dateline" id="dateline">Loading wire...</span>
+  </header>
+
+  <div class="stale-banner" id="stale-banner" hidden></div>
+  <main id="app" aria-live="polite"></main>
+
+  <footer class="wire-foot">
+    <span>AI-synthesized wire summaries · Verify via linked original sources</span>
+    <button type="button" class="link-btn" id="health-toggle">Pipeline health</button>
+  </footer>
+  <section class="health-panel" id="health-panel" hidden></section>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  const STORY_ID_RE = /^\d{6}-[0-9a-f]{8}$/;
+  const RETENTION_SEC = 14 * 86400;
+  const STALE_SEC = 36 * 3600;
+
+  const app = document.getElementById("app");
+  const dateline = document.getElementById("dateline");
+  const staleBanner = document.getElementById("stale-banner");
+  const healthToggle = document.getElementById("health-toggle");
+  const healthPanel = document.getElementById("health-panel");
+
+  let webData = null;
+  let activeTopic = "All";
+
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  }
+
+  function safeExternalUrl(raw) {
+    try {
+      const u = new URL(String(raw));
+      if (u.protocol === "https:" || u.protocol === "http:") return u.href;
+    } catch (_) {}
+    return null;
+  }
+
+  function formatAge(unixSec) {
+    const diff = Math.max(0, Math.floor(Date.now() / 1000) - Number(unixSec || 0));
+    if (diff < 3600) return Math.max(1, Math.floor(diff / 60)) + "m ago";
+    if (diff < 86400) return Math.floor(diff / 3600) + "h ago";
+    return Math.floor(diff / 86400) + "d ago";
+  }
+
+  function formatDate(unixSec) {
+    if (!unixSec) return "Unknown";
+    return new Date(unixSec * 1000).toLocaleString(undefined, {
+      year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"
+    });
+  }
+
+  function isStoryExpired(story) {
+    const nowSec = Math.floor(Date.now() / 1000);
+    return Boolean(story && story.timestamp && (nowSec - story.timestamp) > RETENTION_SEC);
+  }
+
+  async function fetchWebJson(noCache) {
+    const opts = noCache ? { cache: "no-cache" } : {};
+    const resp = await fetch("./web.json", opts);
+    if (!resp.ok) throw new Error("HTTP " + resp.status);
+    const data = await resp.json();
+    if (!data || typeof data !== "object" || typeof data.stories !== "object") {
+      throw new Error("Invalid web.json schema");
+    }
+    return data;
+  }
+
+  function updateHeader() {
+    if (!webData) return;
+    const editionTs = Number(webData.edition_at || webData.generated_at || 0);
+    const activeCount = getActiveOrder().length;
+    dateline.textContent = activeCount + " stories · Edition " + formatDate(editionTs);
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (editionTs > 0 && (nowSec - editionTs) > STALE_SEC) {
+      staleBanner.textContent = "WIRE NOTICE: Last edition was published " + formatAge(editionTs) + ". Check pipeline health below.";
+      staleBanner.hidden = false;
+    } else {
+      staleBanner.hidden = true;
+    }
+  }
+
+  function getActiveOrder() {
+    if (!webData || !Array.isArray(webData.order)) return [];
+    return webData.order.filter((id) => {
+      if (!Object.prototype.hasOwnProperty.call(webData.stories, id)) return false;
+      return !isStoryExpired(webData.stories[id]);
+    });
+  }
+
+  function renderNotice(title, message, showRetry) {
+    app.replaceChildren();
+    const box = el("div", "notice-box");
+    box.appendChild(el("h2", "", title));
+    box.appendChild(el("p", "", message));
+    const actions = el("div", "");
+    if (showRetry) {
+      const retry = el("button", "back-btn", "Retry");
+      retry.type = "button";
+      retry.addEventListener("click", () => boot(true));
+      actions.appendChild(retry);
+    }
+    const browse = el("button", "back-btn", "Browse all stories");
+    browse.type = "button";
+    browse.style.marginLeft = showRetry ? "8px" : "0";
+    browse.addEventListener("click", () => {
+      window.location.hash = "";
+    });
+    actions.appendChild(browse);
+    box.appendChild(actions);
+    app.appendChild(box);
+  }
+
+  function renderArticle(story) {
+    app.replaceChildren();
+    const back = el("button", "back-btn", "← All stories");
+    back.type = "button";
+    back.addEventListener("click", () => { window.location.hash = ""; });
+    app.appendChild(back);
+
+    const card = el("article", "article-card");
+    const meta = el("div", "row-meta");
+    meta.appendChild(el("span", "topic-tag", story.topic || "Wire"));
+    meta.appendChild(el("span", "", "·"));
+    meta.appendChild(el("span", "", formatAge(story.timestamp)));
+    if (story.edition_date) {
+      meta.appendChild(el("span", "", "·"));
+      meta.appendChild(el("span", "", story.edition_date));
+    }
+    card.appendChild(meta);
+    card.appendChild(el("h1", "article-title", story.headline || ""));
+
+    const body = el("div", "article-body");
+    const paras = Array.isArray(story.body) && story.body.length ? story.body : [story.blurb || ""];
+    paras.forEach((p) => body.appendChild(el("p", "", p)));
+    card.appendChild(body);
+
+    if (Array.isArray(story.sources) && story.sources.length) {
+      const box = el("div", "sources-box");
+      box.appendChild(el("p", "sources-label", "Original sources"));
+      const list = el("ul", "sources-list");
+      story.sources.forEach((src) => {
+        const href = safeExternalUrl(src && src.url);
+        if (!href) return;
+        const li = el("li");
+        const a = el("a", "", (src.name || href) + " ↗");
+        a.href = href;
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+        li.appendChild(a);
+        list.appendChild(li);
+      });
+      if (list.childNodes.length) {
+        box.appendChild(list);
+        card.appendChild(box);
+      }
+    }
+    app.appendChild(card);
+    window.scrollTo(0, 0);
+  }
+
+  function renderBrowse() {
+    app.replaceChildren();
+    const order = getActiveOrder();
+    if (!order.length) {
+      renderNotice("No active wire stories", "No unexpired stories are currently published.", true);
+      return;
+    }
+
+    const counts = { All: order.length };
+    const topicList = Array.isArray(webData.topics) ? webData.topics : [];
+    topicList.forEach((t) => { counts[t] = 0; });
+    order.forEach((id) => {
+      const t = webData.stories[id].topic;
+      counts[t] = (counts[t] || 0) + 1;
+    });
+
+    const filters = el("div", "filters");
+    ["All", ...topicList].forEach((topic) => {
+      const btn = el("button", "chip", topic + " (" + (counts[topic] || 0) + ")");
+      btn.type = "button";
+      btn.setAttribute("aria-pressed", activeTopic === topic ? "true" : "false");
+      btn.addEventListener("click", () => {
+        activeTopic = topic;
+        renderBrowse();
+      });
+      filters.appendChild(btn);
+    });
+    app.appendChild(filters);
+
+    let currentDay = null;
+    let shown = 0;
+    order.forEach((id) => {
+      const s = webData.stories[id];
+      if (activeTopic !== "All" && s.topic !== activeTopic) return;
+      const day = s.edition_date || "Recent";
+      if (day !== currentDay) {
+        currentDay = day;
+        app.appendChild(el("h2", "day-head", day));
+      }
+      const row = el("a", "story-row");
+      row.href = "#" + s.id;
+      const meta = el("div", "row-meta");
+      meta.appendChild(el("span", "topic-tag", s.topic));
+      meta.appendChild(el("span", "", "·"));
+      meta.appendChild(el("span", "", formatAge(s.timestamp)));
+      if (Array.isArray(s.sources) && s.sources.length) {
+        meta.appendChild(el("span", "", "·"));
+        meta.appendChild(el("span", "", s.sources.map((x) => x.name).join(", ")));
+      }
+      row.appendChild(meta);
+      row.appendChild(el("h3", "row-hl", s.headline));
+      row.appendChild(el("p", "row-blurb", s.blurb));
+      app.appendChild(row);
+      shown++;
+    });
+
+    if (!shown) {
+      app.appendChild(el("p", "", "No unread wire stories in this topic right now."));
+    }
+  }
+
+  async function route() {
+    if (!webData) return;
+    const rawHash = (window.location.hash || "").replace(/^#/, "").trim();
+    if (!rawHash) {
+      renderBrowse();
+      return;
+    }
+    if (!STORY_ID_RE.test(rawHash)) {
+      renderNotice("Unknown story link", "That link does not match a News Casino story ID.", false);
+      return;
+    }
+    if (Object.prototype.hasOwnProperty.call(webData.stories, rawHash)) {
+      renderArticle(webData.stories[rawHash]);
+      return;
+    }
+    // Retry once with cache revalidation in case CDN/browser served a stale web.json.
+    try {
+      webData = await fetchWebJson(true);
+      updateHeader();
+      if (Object.prototype.hasOwnProperty.call(webData.stories, rawHash)) {
+        renderArticle(webData.stories[rawHash]);
+        return;
+      }
+    } catch (_) {
+      renderNotice("Connection error", "Could not refresh the latest wire edition. Check your connection and retry.", true);
+      return;
+    }
+    renderNotice("Story has left the 14-day wire", "Stories expire 14 days after publication, or today's edition may still be propagating.", true);
+  }
+
+  async function toggleHealth() {
+    if (!healthPanel.hidden) {
+      healthPanel.hidden = true;
+      return;
+    }
+    healthPanel.replaceChildren(el("p", "", "Loading pipeline status..."));
+    healthPanel.hidden = false;
+    try {
+      const resp = await fetch("./status.json", { cache: "no-cache" });
+      if (!resp.ok) throw new Error("HTTP " + resp.status);
+      const st = await resp.json();
+      healthPanel.replaceChildren();
+      healthPanel.appendChild(el("div", "", "Status: " + (st.status || "unknown") + " · Provider: " + (st.llm_provider || "none")));
+      healthPanel.appendChild(el("div", "", "Last run: " + formatDate(st.last_run) + " · Added: " + (st.stories_added || 0) + " · Active: " + (st.total_active_stories || 0)));
+      healthPanel.appendChild(el("div", "", "Playdate feed size: " + Math.round((st.playdate_json_bytes || 0) / 1024) + " KB (" + (st.playdate_story_count || 0) + " stories)"));
+
+      if (Array.isArray(st.feeds) && st.feeds.length) {
+        const tbl = el("table", "health-table");
+        const thead = el("thead");
+        const hrow = el("tr");
+        ["Feed", "Topic", "Fetched", "Extracted", "Failed"].forEach((c) => hrow.appendChild(el("th", "", c)));
+        thead.appendChild(hrow);
+        tbl.appendChild(thead);
+        const tbody = el("tbody");
+        st.feeds.forEach((f) => {
+          const tr = el("tr");
+          tr.appendChild(el("td", "", f.name || ""));
+          tr.appendChild(el("td", "", f.topic || ""));
+          tr.appendChild(el("td", "", f.fetched ?? 0));
+          tr.appendChild(el("td", "", f.extracted ?? 0));
+          tr.appendChild(el("td", "", f.error ? "ERR" : (f.failed ?? 0)));
+          tbody.appendChild(tr);
+        });
+        tbl.appendChild(tbody);
+        healthPanel.appendChild(tbl);
+      }
+    } catch (_) {
+      healthPanel.replaceChildren(el("p", "", "Could not load status.json."));
+    }
+  }
+
+  async function boot(noCache) {
+    try {
+      webData = await fetchWebJson(Boolean(noCache));
+      updateHeader();
+      await route();
+    } catch (_) {
+      dateline.textContent = "Offline / Load error";
+      renderNotice("Could not load the wire", "Failed to fetch web.json. Try again in a moment.", true);
+    }
+  }
+
+  healthToggle.addEventListener("click", toggleHealth);
+  window.addEventListener("hashchange", route);
+  boot(false);
+})();
+</script>
+</body>
+</html>

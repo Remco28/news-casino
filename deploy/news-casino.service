@@ -1,0 +1,26 @@
+# System-level systemd service for EliteDesk (install to /etc/systemd/system/news-casino.service)
+# Recommended hardening:
+#   1. Create dedicated pipeline user `nc-pipe` (owns repo, SQLite state, and repo-scoped deploy key).
+#   2. Create dedicated LLM user `nc-llm` (clean home holding only Claude CLI auth; zero SSH/deploy keys).
+#   3. Allow `nc-pipe` NOPASSWD sudo strictly for `/usr/local/bin/claude` as `nc-llm` and set
+#      `llm.worker_user: "nc-llm"` in pipeline/config.yaml.
+
+[Unit]
+Description=News Casino Daily Wire Pipeline
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=nc-pipe
+Group=nc-pipe
+WorkingDirectory=/opt/news-casino
+RuntimeDirectory=news-casino
+Environment=PYTHON=/opt/news-casino/.venv/bin/python
+Environment=GIT_SSH_COMMAND=ssh -i /home/nc-pipe/.ssh/news_casino_deploy_key -o IdentitiesOnly=yes
+ExecStart=/opt/news-casino/pipeline/run_daily.sh
+TimeoutStartSec=45m
+PrivateTmp=true
+NoNewPrivileges=false
+StandardOutput=journal
+StandardError=journal

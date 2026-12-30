@@ -1,0 +1,53 @@
+# News Casino pipeline configuration
+settings:
+  target_daily_stories: 30
+  retention_days: 14
+  url_history_days: 180
+  article_max_age_hours: 72
+  max_playdate_stories: 450
+  max_playdate_bytes: 350000
+  web_base_url: "https://remco28.github.io/news-casino/"
+  state_dir: "pipeline/state"
+  output_dir: "site_build"
+  max_run_seconds: 2700  # 45-minute total budget
+
+llm:
+  provider: "claude_cli"  # claude_cli | codex_cli (gated) | mock
+  # For production on EliteDesk, set worker_user: "nc-llm" to isolate subprocesses
+  # under a dedicated unprivileged Unix user with zero SSH/deploy key access.
+  worker_user: null
+  claude_cli:
+    binary: "claude"
+    fast_model: "haiku"
+    smart_model: "sonnet"
+    pass1_timeout_sec: 120
+    pass2_timeout_sec: 90
+  codex_cli:
+    # Disabled for unattended untrusted web text until isolation canary test passes.
+    enabled_for_untrusted: false
+    binary: "codex"
+    fast_model: "gpt-6.2-sol"
+    smart_model: "gpt-6.2-sol"
+    pass1_timeout_sec: 120
+    pass2_timeout_sec: 90
+  max_consecutive_failures: 3
+  allow_single_retry: true
+
+extraction:
+  user_agent: "NewsCasinoBot/1.0 (+https://github.com/Remco28/news-casino)"
+  connect_timeout_sec: 10
+  read_timeout_sec: 15
+  total_timeout_sec: 25
+  max_redirects: 3
+  max_feed_bytes: 5242880      # 5 MiB
+  max_article_bytes: 2097152   # 2 MiB
+  rss_fulltext_threshold: 1500 # Try trafilatura when RSS text is shorter than this
+  min_article_chars: 600       # Reject thin teasers / cookie walls
+  max_article_chars: 6000      # Truncate per source before Pass 2
+
+publishing:
+  git_remote_url: "git@github.com:Remco28/news-casino.git"
+  branch: "gh-pages"
+  commit_author_name: "News Casino Bot"
+  commit_author_email: "news-casino-bot@users.noreply.github.com"
+  max_story_drop_ratio: 0.5
