@@ -1,12 +1,12 @@
-# Curated RSS feeds across the 6 canonical News Casino topics:
-# World, Business, Tech, Science, Culture, Sports
+# Curated RSS feeds across Frank's 6 canonical News Casino topics:
+# World, Politics, Tech, Business, Science, Local (NY Metro / NJ)
 topics:
   - World
-  - Business
+  - Politics
   - Tech
+  - Business
   - Science
-  - Culture
-  - Sports
+  - Local
 
 feeds:
   # --- World ---
@@ -28,18 +28,24 @@ feeds:
     max_per_run: 4
     allowed_hosts: ["rss.dw.com", "www.dw.com", "dw.com"]
 
-  # --- Business ---
-  - name: "BBC Business"
-    url: "https://feeds.bbci.co.uk/news/business/rss.xml"
-    topic: "Business"
+  # --- Politics ---
+  - name: "PBS NewsHour Politics"
+    url: "https://www.pbs.org/newshour/feeds/rss/politics"
+    topic: "Politics"
     max_per_run: 5
-    allowed_hosts: ["feeds.bbci.co.uk", "www.bbc.co.uk", "www.bbc.com", "bbc.co.uk", "bbc.com"]
+    allowed_hosts: ["www.pbs.org", "pbs.org"]
 
-  - name: "NPR Business"
-    url: "https://feeds.npr.org/1006/rss.xml"
-    topic: "Business"
+  - name: "Politico Congress"
+    url: "https://rss.politico.com/congress.xml"
+    topic: "Politics"
     max_per_run: 5
-    allowed_hosts: ["feeds.npr.org", "www.npr.org", "npr.org"]
+    allowed_hosts: ["rss.politico.com", "www.politico.com", "politico.com"]
+
+  - name: "BBC US & Canada"
+    url: "https://feeds.bbci.co.uk/news/world/us_and_canada/rss.xml"
+    topic: "Politics"
+    max_per_run: 4
+    allowed_hosts: ["feeds.bbci.co.uk", "www.bbc.co.uk", "www.bbc.com", "bbc.co.uk", "bbc.com"]
 
   # --- Tech ---
   - name: "Ars Technica"
@@ -59,6 +65,19 @@ feeds:
     topic: "Tech"
     max_per_run: 4
     allowed_hosts: ["feeds.bbci.co.uk", "www.bbc.co.uk", "www.bbc.com", "bbc.co.uk", "bbc.com"]
+
+  # --- Business ---
+  - name: "BBC Business"
+    url: "https://feeds.bbci.co.uk/news/business/rss.xml"
+    topic: "Business"
+    max_per_run: 5
+    allowed_hosts: ["feeds.bbci.co.uk", "www.bbc.co.uk", "www.bbc.com", "bbc.co.uk", "bbc.com"]
+
+  - name: "NPR Business"
+    url: "https://feeds.npr.org/1006/rss.xml"
+    topic: "Business"
+    max_per_run: 5
+    allowed_hosts: ["feeds.npr.org", "www.npr.org", "npr.org"]
 
   # --- Science ---
   - name: "Quanta Magazine"
@@ -80,29 +99,27 @@ feeds:
     max_per_run: 4
     allowed_hosts: ["feeds.bbci.co.uk", "www.bbc.co.uk", "www.bbc.com", "bbc.co.uk", "bbc.com"]
 
-  # --- Culture ---
-  - name: "NPR Arts & Life"
-    url: "https://feeds.npr.org/1008/rss.xml"
-    topic: "Culture"
+  # --- Local (NY Metro / New Jersey) ---
+  - name: "New Jersey Monitor"
+    url: "https://newjerseymonitor.com/feed/"
+    topic: "Local"
     max_per_run: 4
-    allowed_hosts: ["feeds.npr.org", "www.npr.org", "npr.org"]
+    allowed_hosts: ["newjerseymonitor.com", "www.newjerseymonitor.com"]
 
-  - name: "Aeon"
-    url: "https://aeon.co/feed.rss"
-    topic: "Culture"
+  - name: "Gothamist"
+    url: "https://gothamist.com/feed"
+    topic: "Local"
+    max_per_run: 4
+    allowed_hosts: ["gothamist.com", "www.gothamist.com"]
+
+  - name: "NJ 101.5"
+    url: "https://nj1015.com/feed/"
+    topic: "Local"
+    max_per_run: 4
+    allowed_hosts: ["nj1015.com", "www.nj1015.com"]
+
+  - name: "Patch NJ"
+    url: "https://patch.com/feeds/aol/new-jersey/across-nj"
+    topic: "Local"
     max_per_run: 3
-    max_age_hours: 168
-    allowed_hosts: ["aeon.co", "www.aeon.co", "psyche.co"]
-
-  # --- Sports ---
-  - name: "BBC Sport"
-    url: "https://feeds.bbci.co.uk/sport/rss.xml"
-    topic: "Sports"
-    max_per_run: 5
-    allowed_hosts: ["feeds.bbci.co.uk", "www.bbc.co.uk", "www.bbc.com", "bbc.co.uk", "bbc.com"]
-
-  - name: "ESPN Top Headlines"
-    url: "https://www.espn.com/espn/rss/news"
-    topic: "Sports"
-    max_per_run: 5
-    allowed_hosts: ["www.espn.com", "espn.com"]
+    allowed_hosts: ["patch.com", "www.patch.com"]

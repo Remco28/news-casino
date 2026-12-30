@@ -86,10 +86,10 @@ def test_lua_craps_2d6_odds_match_volume_tiers():
     assert sum(topic_ways.values()) == 36
     assert topic_ways == {
         "World": 8,
-        "Business": 8,
+        "Politics": 8,
         "Tech": 7,
+        "Business": 4,
         "Science": 4,
-        "Culture": 4,
-        "Sports": 3,
+        "Local": 3,
         "Wildcard": 2,
     }

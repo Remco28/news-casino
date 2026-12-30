@@ -21,11 +21,11 @@ Six canonical topics shared across feeds, LLM schemas, all three Playdate games,
 | Topic | Code | Craps 2d6 Rolls | Ways / 36 | Roulette Fill | Slots Icon |
 |---|---|---|---|---|---|
 | `World` | `WLD` | `7`, `3` | 8 (22.2%) | Diagonal stripe | Globe |
-| `Business` | `BIZ` | `8`, `10` | 8 (22.2%) | Checker 2x2 | Briefcase / Chart |
-| `Tech` | `TCH` | `6`, `11` | 7 (19.4%) | Crosshatch | Microchip |
-| `Science` | `SCI` | `9` | 4 (11.1%) | Sparse dots | Atom / Flask |
-| `Culture` | `CUL` | `5` | 4 (11.1%) | Horizontal stripe | Mask / Book |
-| `Sports` | `SPT` | `4` | 3 (8.3%) | Vertical stripe | Trophy / Ball |
+| `Politics` | `POL` | `8`, `10` | 8 (22.2%) | Checker 2x2 | Capitol Dome |
+| `Tech` | `TCH` | `6`, `11` | 7 (19.4%) | Fine halftone | Microchip |
+| `Business` | `BIZ` | `9` | 4 (11.1%) | Horizontal stripe | Rising Chart |
+| `Science` | `SCI` | `5` | 4 (11.1%) | Sparse dots | Flask |
+| `Local` | `LOC` | `4` | 3 (8.3%) | Vertical stripe | Skyline / Pin |
 | *(Wildcard)* | `WLD*` | `2`, `12` | 2 (5.6%) | *(Craps only)* | *(n/a)* |
 
 ---

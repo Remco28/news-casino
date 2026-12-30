@@ -11,41 +11,41 @@ Logic.PRUNE_SEEN_SEC = 21 * 86400
 Logic.STALE_EDITION_SEC = 36 * 3600
 Logic.SYNC_COOLDOWN_SEC = 4 * 3600
 
-Logic.TOPICS = { "World", "Business", "Tech", "Science", "Culture", "Sports" }
+Logic.TOPICS = { "World", "Politics", "Tech", "Business", "Science", "Local" }
 
 Logic.TOPIC_SHORT = {
     World = "WLD",
-    Business = "BIZ",
+    Politics = "POL",
     Tech = "TCH",
+    Business = "BIZ",
     Science = "SCI",
-    Culture = "CUL",
-    Sports = "SPT",
+    Local = "LOC",
 }
 
 -- Balanced 2d6 Craps table across 36 total combinations:
--- World (7,3)=8, Business (8,10)=8, Tech (6,11)=7,
--- Science (9)=4, Culture (5)=4, Sports (4)=3, Wildcard (2,12)=2.
+-- World (7,3)=8, Politics (8,10)=8, Tech (6,11)=7,
+-- Business (9)=4, Science (5)=4, Local (4)=3, Wildcard (2,12)=2.
 Logic.CRAPS_SUM_TO_TOPIC = {
     [2] = "Wildcard",
     [3] = "World",
-    [4] = "Sports",
-    [5] = "Culture",
+    [4] = "Local",
+    [5] = "Science",
     [6] = "Tech",
     [7] = "World",
-    [8] = "Business",
-    [9] = "Science",
-    [10] = "Business",
+    [8] = "Politics",
+    [9] = "Business",
+    [10] = "Politics",
     [11] = "Tech",
     [12] = "Wildcard",
 }
 
 Logic.CRAPS_LEGEND = {
     { topic = "World",    short = "WLD", rolls = "7, 3" },
-    { topic = "Business", short = "BIZ", rolls = "8, 10" },
+    { topic = "Politics", short = "POL", rolls = "8, 10" },
     { topic = "Tech",     short = "TCH", rolls = "6, 11" },
-    { topic = "Science",  short = "SCI", rolls = "9" },
-    { topic = "Culture",  short = "CUL", rolls = "5" },
-    { topic = "Sports",   short = "SPT", rolls = "4" },
+    { topic = "Business", short = "BIZ", rolls = "9" },
+    { topic = "Science",  short = "SCI", rolls = "5" },
+    { topic = "Local",    short = "LOC", rolls = "4" },
     { topic = "Wildcard", short = "WLD*", rolls = "2, 12" },
 }
 

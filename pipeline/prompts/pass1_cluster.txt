@@ -7,7 +7,7 @@ Your job:
 2. Review the list of recently published headlines from the last 3 days. Drop any candidate that merely rehashes an already-published story unless it reports a concrete, material new development.
 3. Drop fluff, listicles, sponsored/shopping posts, clickbait quizzes, and pure opinion rage-bait.
 4. Group duplicate coverage of the same underlying news event into clusters of 1 to 3 candidate_ids. Every candidate_id may appear in at most one cluster.
-5. Assign each cluster one canonical topic strictly from: World, Business, Tech, Science, Culture, Sports.
+5. Assign each cluster one canonical topic strictly from: World, Politics, Tech, Business, Science, Local.
 6. Select up to {{MAX_CLUSTERS}} clusters, balanced across topics and ordered by news importance (rank 1 = highest). Do not pad with weak stories on a quiet news day.
 
 Output ONLY valid JSON matching the provided schema.

@@ -10,7 +10,7 @@ Editorial rules:
 - Banned words & cliches: delve, underscore, landscape, tapestry, pivotal, multifaceted, testament, sparks debate, raises questions, poised to, slams, blasts, touts, "not just X, but Y".
 - Playdate blurb: 200 to 255 characters (strict maximum 260 characters), 2 to 3 crisp sentences, strictly plain ASCII (straight quotes ' and ", standard hyphen -, no em-dashes, no emojis, no markdown, no URLs). Write currency as "USD ", "GBP ", or "EUR " rather than non-ASCII symbols.
 - Web body: 2 to 4 concise plain-text paragraphs (no HTML, no markdown, no URLs).
-- Topic: Choose strictly from: World, Business, Tech, Science, Culture, Sports (suggested topic: {{SUGGESTED_TOPIC}}).
+- Topic: Choose strictly from: World, Politics, Tech, Business, Science, Local (suggested topic: {{SUGGESTED_TOPIC}}).
 
 Output ONLY valid JSON matching the provided schema.
 

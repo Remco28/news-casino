@@ -9,11 +9,11 @@ from urllib.parse import urlparse
 
 CANONICAL_TOPICS: tuple[str, ...] = (
     "World",
-    "Business",
+    "Politics",
     "Tech",
+    "Business",
     "Science",
-    "Culture",
-    "Sports",
+    "Local",
 )
 
 TOPIC_SET: frozenset[str] = frozenset(CANONICAL_TOPICS)

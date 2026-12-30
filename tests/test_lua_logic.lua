@@ -41,20 +41,20 @@ assertEq(#back, 1, "back issues count")
 local slices = Logic.computeRouletteSlices({
     { topic = "World", short = "WLD", count = 99 },
     { topic = "Tech",  short = "TCH", count = 1 },
-    { topic = "Sports", short = "SPT", count = 1 },
+    { topic = "Local", short = "LOC", count = 1 },
 }, 28)
 assertEq(#slices, 3, "3 slices")
 assertEq(slices[3].endAngle, 360.0, "ends exactly at 360")
 assert(slices[2].span >= 28.0, "minimum slice angle enforced")
 
 -- 6. Craps empty topic fallback -> Wildcard
-local resEmpty = Logic.resolveCrapsRoll(4, { World = { stories[1] }, Sports = {} }, { stories[1] })
-assertEq(resEmpty.isWildcard, true, "empty Sports falls back to Wildcard")
+local resEmpty = Logic.resolveCrapsRoll(4, { World = { stories[1] }, Local = {} }, { stories[1] })
+assertEq(resEmpty.isWildcard, true, "empty Local falls back to Wildcard")
 assertEq(resEmpty.fellBack, true, "fellBack flag set")
 
 -- 7. Slots outcomes
 assertEq(Logic.resolveSlotsOutcome("Tech", "Tech", "Tech").kind, "jackpot", "3 of a kind")
 assertEq(Logic.resolveSlotsOutcome("World", "Tech", "World").kind, "match", "2 of a kind")
-assertEq(Logic.resolveSlotsOutcome("World", "Tech", "Sports").kind, "pick", "3 distinct -> pick")
+assertEq(Logic.resolveSlotsOutcome("World", "Tech", "Local").kind, "pick", "3 distinct -> pick")
 
 print("ALL LUA LOGIC TESTS PASSED")
