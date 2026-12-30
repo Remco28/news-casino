@@ -55,8 +55,9 @@ if [[ "${1:-}" == "--sim" ]]; then
   fi
 
   if [[ -n "$SIM_EXE" ]]; then
-    echo "Launching Windows Simulator: $SIM_EXE $WIN_PATH"
-    "$SIM_EXE" "$WIN_PATH" >/dev/null 2>&1 &
+    WIN_SIM="$(wslpath -w "$SIM_EXE")"
+    echo "Launching Windows Simulator: $WIN_SIM $WIN_PATH"
+    /mnt/c/Windows/System32/cmd.exe /c start "" "$WIN_SIM" "$WIN_PATH" >/dev/null 2>&1
   else
     echo "Staged bundle to $WIN_PATH, but Windows PlaydateSimulator.exe was not found yet."
     echo "Set PLAYDATE_WIN_SIM or install the Windows Playdate SDK (matching version 3.1.2)."

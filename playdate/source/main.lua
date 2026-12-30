@@ -234,20 +234,20 @@ local function drawLobby()
         gfx.setImageDrawMode(gfx.kDrawModeCopy)
     end
 
-    -- Empty state screens (distinguishing Never Synced vs Table's Closed!)
+    -- Empty state screens (spatially matched: [B] left, [A] right)
     if not Store.hasEverSynced() then
         gfx.drawTextAligned("*NO EDITION YET*", 200, 80, kTextAlignment.center)
         gfx.drawTextInRect(
-            "Connect to Wi-Fi to sync the live wire, or press [B] to play the bundled Demo Wire.",
+            "Press [B] to play the bundled Demo Wire, or [A] to sync the live wire over Wi-Fi.",
             32, 106, 336, 48, nil, nil, kTextAlignment.center
         )
-        gfx.fillRoundRect(34, 166, 156, 28, 3)
-        gfx.setImageDrawMode(gfx.kDrawModeFillWhite)
-        gfx.drawTextAligned("*[A] Sync Now*", 112, 173, kTextAlignment.center)
-        gfx.setImageDrawMode(gfx.kDrawModeCopy)
+        gfx.drawRoundRect(34, 166, 156, 28, 3)
+        gfx.drawTextAligned("*[B] Load Demo*", 112, 173, kTextAlignment.center)
 
-        gfx.drawRoundRect(210, 166, 156, 28, 3)
-        gfx.drawTextAligned("*[B] Load Demo*", 288, 173, kTextAlignment.center)
+        gfx.fillRoundRect(210, 166, 156, 28, 3)
+        gfx.setImageDrawMode(gfx.kDrawModeFillWhite)
+        gfx.drawTextAligned("*[A] Sync Now*", 288, 173, kTextAlignment.center)
+        gfx.setImageDrawMode(gfx.kDrawModeCopy)
         return
     end
 
@@ -288,12 +288,14 @@ local function drawLobby()
         end
     end
 
-    -- Footer controls
+    -- Footer controls (D-pad left, A right)
     gfx.drawLine(0, 218, 400, 218)
-    gfx.drawText("[Up/Dn] Game  [A] Play", 10, 222)
     if backCount > 0 then
-        gfx.drawTextAligned("[</>] Shoe", 390, 222, kTextAlignment.right)
+        gfx.drawText("[Up/Dn] Game  [</>] Shoe", 10, 222)
+    else
+        gfx.drawText("[Up/Dn] Select Game", 10, 222)
     end
+    gfx.drawTextAligned("*[A]* Play", 390, 222, kTextAlignment.right)
 end
 
 -- Boot initialization
@@ -381,7 +383,7 @@ function playdate.deviceWillSleep()
 end
 
 function playdate.gameWillTerminate()
-    Sync.abort("")
+    Sync.onTerminate()
     if scene == "CRAPS" then
         Craps.exit()
     end

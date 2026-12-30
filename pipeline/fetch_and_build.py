@@ -633,8 +633,9 @@ def cmd_publish(cfg: dict[str, Any]) -> dict[str, Any]:
 
 
 def build_synthetic_stories(count: int, now_ts: int, *, single_topic: str | None = None) -> list[dict[str, Any]]:
-    """Build deterministic realistic synthetic wire stories for fixtures and testing."""
+    """Build deterministic realistic synthetic wire stories (30 unique templates: 5 per topic)."""
     templates: list[tuple[str, str, str, list[str], list[dict[str, str]]]] = [
+        # --- World (5 unique) ---
         (
             "World",
             "Maritime Treaty Ratified by 14 Pacific Nations",
@@ -642,10 +643,50 @@ def build_synthetic_stories(count: int, now_ts: int, *, single_topic: str | None
             [
                 "Fourteen Pacific island states ratified a joint maritime monitoring agreement in Suva on Tuesday, foreign ministry officials announced.",
                 "Under the pact, national coast guards will pool commercial satellite transponder feeds to track unlicensed fishing fleets across overlapping economic zones beginning next month.",
-                "Regional fisheries directors said funding for two shared operations centers will come from existing member dues.",
             ],
             [{"name": "BBC World", "url": "https://www.bbc.com/news/world-pacific-treaty"}, {"name": "NPR World", "url": "https://www.npr.org/world/pacific-pact"}],
         ),
+        (
+            "World",
+            "Nordic Grid Operators Link Offshore Wind Hubs",
+            "Transmission agencies in Denmark, Norway and Germany signed an interconnection protocol in Copenhagen. The link balances surplus North Sea wind output across 18 million households.",
+            [
+                "Power grid operators in Denmark, Norway and Germany signed a cross-border dispatch agreement in Copenhagen on Monday.",
+                "Engineers said automated load balancing between offshore wind farms and Norwegian hydro reservoirs will cut winter curtailment by 14 percent.",
+            ],
+            [{"name": "DW World", "url": "https://www.dw.com/en/nordic-wind-grid"}],
+        ),
+        (
+            "World",
+            "UN Agency Opens Grain Reserve Hub in Mombasa",
+            "The World Food Programme inaugurated a 90,000-ton regional grain storage terminal at Kenya's port of Mombasa. Officials said pre-positioned stocks cut emergency overland delivery times in half.",
+            [
+                "The World Food Programme opened a climate-controlled 90,000-ton grain reserve facility near Mombasa on Tuesday.",
+                "Logistics directors said storing bulk maize and sorghum at the coast trims emergency dispatch lead times to East African inland depots from four weeks to ten days.",
+            ],
+            [{"name": "BBC World", "url": "https://www.bbc.com/news/world-mombasa-grain"}],
+        ),
+        (
+            "World",
+            "Japan Approves Restart of Two Coastal Reactors",
+            "Japan's nuclear regulator granted final operational clearance to two pressurized-water units in Ehime Prefecture. Utility officials expect grid synchronization in late February after safety drills.",
+            [
+                "Japan's Nuclear Regulation Authority approved final restart plans for two coastal reactors in Ehime Prefecture following completed seawall reinforcements.",
+                "Regional utility executives said fuel loading will finish in January, with commercial power generation slated to resume after mandatory municipal emergency drills.",
+            ],
+            [{"name": "NPR World", "url": "https://www.npr.org/world/japan-reactor-restart"}],
+        ),
+        (
+            "World",
+            "Andean Nations Expand High-Altitude Water Pact",
+            "Peru, Bolivia and Chile agreed to share real-time glacier runoff telemetry from 42 mountain stations. Water ministries will publish monthly drought forecasts for highland irrigation districts.",
+            [
+                "Environmental ministers from Peru, Bolivia and Chile signed a shared hydrological monitoring agreement in La Paz on Monday.",
+                "Data from 42 automated weather and meltwater stations will feed public monthly reservoir projections for farmers across the central Andes.",
+            ],
+            [{"name": "DW World", "url": "https://www.dw.com/en/andean-water-pact"}],
+        ),
+        # --- Business (5 unique) ---
         (
             "Business",
             "European Rail Freight Volume Rises 4.2 Percent",
@@ -653,10 +694,50 @@ def build_synthetic_stories(count: int, now_ts: int, *, single_topic: str | None
             [
                 "Cross-border rail freight tonnage across Western Europe climbed 4.2 percent in the third quarter compared with a year earlier, according to Eurostat figures released Tuesday.",
                 "Freight operators attributed the gain to streamlined border locomotive handoffs and added overnight timetable slots along the Rhine-Alpine corridor.",
-                "Industry groups noted that track maintenance closures in southern Germany still delayed roughly 11 percent of scheduled departures.",
             ],
             [{"name": "BBC Business", "url": "https://www.bbc.com/news/business-rail-freight"}],
         ),
+        (
+            "Business",
+            "Container Shipping Rates Steady on Pacific Lanes",
+            "Spot rates for 40-foot containers from Shanghai to Los Angeles held near USD 2,450 for a third straight week, freight index data showed. Carriers cited added vessel capacity and calm port queues.",
+            [
+                "Benchmark spot rates for 40-foot containers on the trans-Pacific route held near USD 2,450 this week, according to Drewry maritime shipping data.",
+                "Port authorities in Southern California reported average berth wait times below 18 hours as newly delivered vessels eased seasonal bottlenecks.",
+            ],
+            [{"name": "NPR Business", "url": "https://www.npr.org/business/pacific-shipping-rates"}],
+        ),
+        (
+            "Business",
+            "Central Bank Keeps Benchmark Rate at 3.5 Pct",
+            "The Bank of Canada held its overnight policy rate unchanged at 3.5 percent on Wednesday. Governors said core services inflation eased slowly while housing starts stabilized.",
+            [
+                "The Bank of Canada voted to hold its benchmark overnight rate at 3.5 percent on Wednesday, matching economists' consensus forecasts.",
+                "In its policy statement, the central bank noted cooling goods prices alongside persistent rent and services costs across major provinces.",
+            ],
+            [{"name": "BBC Business", "url": "https://www.bbc.com/news/business-central-bank-rate"}],
+        ),
+        (
+            "Business",
+            "Copper Smelters Trim Output Amid Tight Ore Supply",
+            "Three major Asian copper smelters scheduled joint maintenance shutdowns next month after concentrate treatment fees hit a five-year low. Spot copper rose 1.8 percent in London trading.",
+            [
+                "Three major copper smelters in China and Japan announced coordinated February maintenance outages as mined ore supplies remained tight.",
+                "Three-month copper futures climbed 1.8 percent on the London Metal Exchange following the production updates.",
+            ],
+            [{"name": "BBC Business", "url": "https://www.bbc.com/news/business-copper-smelters"}],
+        ),
+        (
+            "Business",
+            "Regional Airlines Order 45 Turboprop Aircraft",
+            "Four European commuter carriers placed firm orders for 45 short-haul turboprop planes valued at USD 1.1 billion. Deliveries begin in 2028 to replace older regional jets on sub-400-mile routes.",
+            [
+                "Four regional European airlines signed contracts for 45 next-generation turboprop aircraft worth roughly USD 1.1 billion at list prices.",
+                "Carrier executives said lower fuel burn on short island and mountain hops drove the fleet renewal ahead of stricter airport noise fees.",
+            ],
+            [{"name": "NPR Business", "url": "https://www.npr.org/business/regional-turboprop-order"}],
+        ),
+        # --- Tech (5 unique) ---
         (
             "Tech",
             "Open Firmware Project Cuts Embedded Boot Time",
@@ -664,32 +745,152 @@ def build_synthetic_stories(count: int, now_ts: int, *, single_topic: str | None
             [
                 "Maintainers of the open-source embedded bootloader released version 4.8 on Monday, trimming cold-boot times by roughly 35 percent on low-power ARM boards.",
                 "Release notes show the speedup comes from skipping deprecated peripheral probes during early RAM initialization and compressing read-only lookup tables.",
-                "Hardware vendors using the stack can opt into the legacy probe path via a single build flag.",
             ],
             [{"name": "Ars Technica", "url": "https://arstechnica.com/tech/open-firmware-4-8"}, {"name": "The Register", "url": "https://www.theregister.com/2026/firmware_boot"}],
         ),
+        (
+            "Tech",
+            "Browser Makers Ship Post-Quantum TLS by Default",
+            "Chromium and Firefox enabled hybrid ML-KEM key exchange by default in stable desktop releases this week. Engineers said handshake overhead adds under two milliseconds on broadband links.",
+            [
+                "Developers behind Chromium and Firefox turned on hybrid post-quantum TLS key exchange for all stable desktop users this week.",
+                "Network telemetry from major content delivery networks showed median handshake latency rising by less than two milliseconds.",
+            ],
+            [{"name": "Ars Technica", "url": "https://arstechnica.com/tech/post-quantum-tls"}],
+        ),
+        (
+            "Tech",
+            "Linux Kernel 6.19 Drops Legacy Parallel Support",
+            "Kernel maintainers merged patches retiring unmaintained parallel-port scanner drivers ahead of the 6.19 release window. Roughly 42,000 lines of obsolete C code were removed from the tree.",
+            [
+                "Linux kernel subsystem maintainers finalized the removal of legacy parallel-port drivers slated for the upcoming 6.19 release.",
+                "Contributors said the cleanup sheds roughly 42,000 lines of untested code that had no active hardware maintainers.",
+            ],
+            [{"name": "The Register", "url": "https://www.theregister.com/2026/linux_6_19"}],
+        ),
+        (
+            "Tech",
+            "Subsea Fiber Cable Links Lisbon to Fortaleza",
+            "Consortium engineers completed final optical testing on a 6,200-kilometer Atlantic fiber cable connecting Portugal and Brazil. Commercial capacity opens next week at 240 terabits per second.",
+            [
+                "A telecom consortium finished end-to-end repeater testing on a 6,200-kilometer subsea fiber cable linking Lisbon and Fortaleza.",
+                "Operators said the 12-fiber-pair system delivers up to 240 terabits per second and cuts round-trip latency between South America and southern Europe.",
+            ],
+            [{"name": "BBC Technology", "url": "https://www.bbc.com/news/technology-atlantic-cable"}],
+        ),
+        (
+            "Tech",
+            "Right-to-Repair Rules Take Effect for Laptops",
+            "New state repair mandates took effect Tuesday requiring laptop makers to sell replacement batteries and schematics to independent shops for five years. Trade groups published parts catalogs online.",
+            [
+                "Updated electronics repair laws went into force Tuesday, requiring notebook manufacturers to supply OEM batteries, hinges and service manuals to independent repair shops.",
+                "Consumer advocacy groups said parts pricing now matches authorized service-center rates across four major PC brands.",
+            ],
+            [{"name": "Ars Technica", "url": "https://arstechnica.com/tech/laptop-repair-rules"}],
+        ),
+        # --- Science (5 unique) ---
         (
             "Science",
             "Deep Borehole Core Maps Ancient Antarctic Ice",
             "Glaciologists recovered a 2.8-kilometer ice core from East Antarctica containing trapped air bubbles estimated at 1.2 million years old. Analysis will track shifts in glacial cycle length.",
             [
                 "An international drilling team in East Antarctica extracted a continuous 2.8-kilometer ice core reaching bedrock, project coordinators confirmed Monday.",
-                "Preliminary radar dating places the deepest basal layers at roughly 1.2 million years old, spanning the Mid-Pleistocene Transition when Earth's ice ages lengthened from 41,000 to 100,000 years.",
-                "Samples will ship by freezer vessel to European laboratories for gas-chromatography testing next year.",
+                "Preliminary radar dating places the deepest basal layers at roughly 1.2 million years old, spanning the Mid-Pleistocene Transition.",
             ],
             [{"name": "Quanta Magazine", "url": "https://www.quantamagazine.org/antarctic-ice-core"}, {"name": "BBC Science", "url": "https://www.bbc.com/news/science-ice-core"}],
         ),
+        (
+            "Science",
+            "Orbiter Maps Buried Water Ice on Mars Equator",
+            "Radar soundings from Europe's Mars Express spacecraft revealed layered ice deposits three kilometers thick beneath equatorial dust plains. Researchers said the finding revises Martian climate models.",
+            [
+                "Scientists analyzing 15 years of Mars Express orbital radar data reported thick subsurface water-ice layers near the planet's equator.",
+                "Planetary geologists said the buried deposits likely formed during an earlier era of higher axial tilt and were sealed beneath volcanic ash.",
+            ],
+            [{"name": "NASA Breaking News", "url": "https://www.nasa.gov/mars-equator-ice"}],
+        ),
+        (
+            "Science",
+            "Mathematicians Narrow Prime Gap Bound Again",
+            "A collaborative number-theory paper tightened the upper bound on gaps between consecutive primes in short intervals. Reviewers verified the proof's sieve estimates using Lean formal checks.",
+            [
+                "A five-author preprint posted Monday improved the known upper bound on prime gaps within short numerical intervals.",
+                "The team formally verified key analytic sieve lemmas in the Lean proof assistant prior to journal submission.",
+            ],
+            [{"name": "Quanta Magazine", "url": "https://www.quantamagazine.org/prime-gap-bound"}],
+        ),
+        (
+            "Science",
+            "Deep-Sea Survey Charts 14 New Hydrothermal Vents",
+            "Oceanographers aboard a Woods Hole research vessel mapped 14 previously unknown hydrothermal vents along the Mid-Cayman Rise. Autonomous gliders sampled mineral plumes at 4,900 meters depth.",
+            [
+                "Marine geologists mapped 14 active hydrothermal vent chimneys along the Mid-Cayman Rise during a three-week autonomous sonar survey.",
+                "Water samples collected at 4,900 meters showed high dissolved hydrogen concentrations supporting dense blind-shrimp colonies.",
+            ],
+            [{"name": "BBC Science", "url": "https://www.bbc.com/news/science-hydrothermal-vents"}],
+        ),
+        (
+            "Science",
+            "Solar Probe Completes Closest Corona Flyby",
+            "NASA's Parker Solar Probe transmitted a healthy beacon signal after skimming 6.1 million kilometers above the solar surface. Telemetry from its magnetic field sensors will downlink next week.",
+            [
+                "Flight controllers at Johns Hopkins Applied Physics Laboratory received a nominal status tone from Parker Solar Probe after its latest perihelion pass.",
+                "The spacecraft's carbon-composite shield withstood temperatures near 980 degrees Celsius while sampling fast solar wind streams.",
+            ],
+            [{"name": "NASA Breaking News", "url": "https://www.nasa.gov/parker-corona-flyby"}],
+        ),
+        # --- Culture (5 unique) ---
         (
             "Culture",
             "National Film Archive Restores 1928 Silent Reel",
             "Archivists completed a 4K photochemical scan of a long-missing 1928 silent railway documentary found in a Glasgow vault. Public screenings begin in February with a live piano score.",
             [
                 "Archivists completed a frame-by-frame restoration of a 1928 silent documentary on Scottish Highland rail crews after two nitrate reels surfaced in a Glasgow storage vault.",
-                "Curators stabilized shrinking film stock before scanning each frame at 4K resolution, recovering roughly 38 minutes of intact footage.",
-                "The restored print will tour six regional repertory cinemas starting in February.",
+                "The restored 38-minute print will tour six regional repertory cinemas starting in February.",
             ],
             [{"name": "NPR Arts & Life", "url": "https://www.npr.org/culture/silent-reel-restoration"}],
         ),
+        (
+            "Culture",
+            "Public Libraries Report Record Print Book Loans",
+            "Municipal library systems across 18 U.S. cities logged a 6 percent rise in physical book checkouts this year. Directors pointed to longer evening hours and expanded local history rooms.",
+            [
+                "Urban library networks in 18 U.S. cities recorded a 6 percent annual increase in print circulation, reversing a five-year plateau.",
+                "Branch directors credited restored Sunday hours, fine-free borrowing policies and strong demand for print cookbooks and mysteries.",
+            ],
+            [{"name": "NPR Arts & Life", "url": "https://www.npr.org/culture/library-print-loans"}],
+        ),
+        (
+            "Culture",
+            "Vienna Museum Opens Restored Baroque Reading Hall",
+            "Curators in Vienna reopened an 18th-century frescoed manuscript hall after four years of timber and plaster conservation. Visitors can view 60 rare cartographic atlases under low-UV glass.",
+            [
+                "The Austrian National Library reopened its restored baroque side gallery in Vienna after a four-year conservation project.",
+                "Restorers cleaned 400 square meters of ceiling plaster and installed low-heat LED cases for 60 early European sea atlases.",
+            ],
+            [{"name": "Aeon", "url": "https://aeon.co/vienna-reading-hall"}],
+        ),
+        (
+            "Culture",
+            "Independent Record Pressing Plants Clear Backlog",
+            "North American vinyl pressing plants cut average album turnaround from nine months to seven weeks this winter. Owners said newly built automated presses finally caught up with indie label demand.",
+            [
+                "Independent vinyl pressing facilities in the U.S. and Canada reduced order turnaround times to roughly seven weeks, down from nine months in 2023.",
+                "Plant managers said newly installed hydraulic presses and steadier PVC compound supply ended multi-quarter release delays.",
+            ],
+            [{"name": "NPR Arts & Life", "url": "https://www.npr.org/culture/vinyl-pressing-backlog"}],
+        ),
+        (
+            "Culture",
+            "Kyoto Timber Guild Trains 30 Young Joinery Crafts",
+            "A centuries-old temple carpentry guild in Kyoto graduated 30 apprentices trained in nail-free cypress joinery. Graduates will work on roof restorations at four regional shrines next spring.",
+            [
+                "A traditional Kyoto carpentry association certified 30 young woodworkers in mortise-and-tenon cypress joinery this week.",
+                "Master builders said municipal restoration grants helped double apprenticeship stipends over the past three years.",
+            ],
+            [{"name": "Aeon", "url": "https://aeon.co/kyoto-timber-joinery"}],
+        ),
+        # --- Sports (5 unique) ---
         (
             "Sports",
             "World Athletics Approves Track Relay Exchange Rule",
@@ -697,24 +898,71 @@ def build_synthetic_stories(count: int, now_ts: int, *, single_topic: str | None
             [
                 "World Athletics approved a uniform 30-meter baton exchange zone for both indoor and outdoor championship relays, effective at the start of next season.",
                 "Technical committee members said aligning the two rulebooks reduces lane-marker confusion and cuts review delays on contested handoffs.",
-                "Coaches from several national federations backed the revision during Tuesday's council vote.",
             ],
             [{"name": "BBC Sport", "url": "https://www.bbc.com/sport/athletics-relay-rule"}, {"name": "ESPN Top Headlines", "url": "https://www.espn.com/olympics/track-relay"}],
+        ),
+        (
+            "Sports",
+            "Alpine Ski Federation Tests Cut-Resistant Suits",
+            "The International Ski Federation approved mandatory cut-resistant underlayers for World Cup downhill racers starting in January. Lab trials showed a 70 percent drop in ski-edge lacerations.",
+            [
+                "The International Ski Federation made polyethylene-weave protective base layers mandatory for all World Cup speed events starting next month.",
+                "Medical committee doctors said the lightweight fabrics cut deep edge-laceration injuries by 70 percent during two seasons of European Cup testing.",
+            ],
+            [{"name": "BBC Sport", "url": "https://www.bbc.com/sport/alpine-ski-safety"}],
+        ),
+        (
+            "Sports",
+            "Premier League Extends Semi-Automated Offside",
+            "Top-flight English clubs voted to expand optical offside tracking to all FA Cup fifth-round venues next month. League officials said average VAR review times fell by 31 seconds.",
+            [
+                "Premier League clubs approved rolling out semi-automated optical offside cameras to remaining cup stadiums starting next month.",
+                "Match-center figures showed average offside decision delays dropped by 31 seconds across the first half of the season.",
+            ],
+            [{"name": "BBC Sport", "url": "https://www.bbc.com/sport/premier-league-offside"}],
+        ),
+        (
+            "Sports",
+            "Baseball Rules Panel Keeps 15-Second Pitch Clock",
+            "Major League Baseball's competition committee voted to retain the 15-second bases-empty pitch clock for the upcoming season. Average nine-inning game length held steady at 2 hours 36 minutes.",
+            [
+                "Major League Baseball's joint rules committee left the 15-second bases-empty and 18-second runners-on pitch timers unchanged for next season.",
+                "League statistics showed nine-inning games averaged 2 hours 36 minutes with no rise in mound-visit disputes.",
+            ],
+            [{"name": "ESPN Top Headlines", "url": "https://www.espn.com/mlb/pitch-clock-vote"}],
+        ),
+        (
+            "Sports",
+            "World Rowing Adds Coastal Sprint to Championships",
+            "World Rowing finalized a 500-meter beach sprint course format for next autumn's world championships in Genoa. Organizers expect 48 national federations to enter mixed-double crews.",
+            [
+                "World Rowing published official course specs for the 500-meter coastal beach sprint event debuting at next autumn's world championships in Genoa.",
+                "Federations from 48 countries have registered preliminary entries ahead of the 2028 Olympic program debut.",
+            ],
+            [{"name": "BBC Sport", "url": "https://www.bbc.com/sport/world-rowing-coastal"}],
         ),
     ]
 
     stories: list[dict[str, Any]] = []
+    # Interleave across topics so the first 30 stories contain 5 distinct stories per topic.
+    per_topic: dict[str, list[tuple[str, str, str, list[str], list[dict[str, str]]]]] = {}
+    for t in templates:
+        per_topic.setdefault(t[0], []).append(t)
+    ordered_templates: list[tuple[str, str, str, list[str], list[dict[str, str]]]] = []
+    for round_idx in range(5):
+        for topic_name in CANONICAL_TOPICS:
+            ordered_templates.append(per_topic[topic_name][round_idx])
+
     for i in range(count):
-        base = templates[i % len(templates)]
+        base = ordered_templates[i % len(ordered_templates)]
         topic = single_topic or base[0]
-        # Spread across up to 14 days for stress fixtures; keep today's first 30 on day 0.
         day_offset = 0 if i < 30 else ((i - 30) // 30) + 1
         day_offset = min(day_offset, 13)
         ts = now_ts - day_offset * 86400 - (i % 30) * 180
         date_prefix = datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%y%m%d")
         edition_date = datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%d")
         suffix = hashlib.sha256(f"fixture-{count}-{topic}-{i}".encode()).hexdigest()[:8]
-        headline = base[1] if i < len(templates) else f"{base[1][:47]} #{i + 1}"
+        headline = base[1] if i < len(ordered_templates) else f"{base[1][:47]} #{i + 1}"
         if len(headline) > 55:
             headline = headline[:55].rstrip()
         stories.append(

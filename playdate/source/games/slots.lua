@@ -392,10 +392,10 @@ function Slots.draw()
         gfx.drawTextAligned("*Pull Crank down or press [A]*", 177, 186, kTextAlignment.center)
     end
 
-    -- Footer
+    -- Footer (spatially matched: [B] left, [A] right)
     gfx.drawLine(0, 218, 400, 218)
-    gfx.drawText("Crank Pull or [A] Spin", 10, 222)
-    gfx.drawTextAligned("[B] Lobby", 390, 222, kTextAlignment.right)
+    gfx.drawText("[B] Lobby", 10, 222)
+    gfx.drawTextAligned("Crank Pull / [A] Spin", 390, 222, kTextAlignment.right)
 end
 
 return Slots

@@ -167,12 +167,12 @@ function Reader.draw()
     local srcText = Logic.escapeMarkup(s.sources or "Wire")
     gfx.drawText(srcText, BODY_X, sourcesY)
 
-    -- Bottom action bar (inverted crisp footer).
+    -- Bottom action bar (spatially matched to Playdate hardware: D-pad left, B center-right, A far-right).
     gfx.fillRect(0, FOOTER_Y, 400, 26)
     gfx.setImageDrawMode(gfx.kDrawModeFillWhite)
-    gfx.drawText("*[A]* Done", 14, FOOTER_Y + 5)
-    gfx.drawTextAligned("*[B]* Keep", 200, FOOTER_Y + 5, kTextAlignment.center)
-    gfx.drawTextAligned("*[>]* QR", 386, FOOTER_Y + 5, kTextAlignment.right)
+    gfx.drawText("*[>]* QR", 14, FOOTER_Y + 5)
+    gfx.drawTextAligned("*[B]* Keep", 242, FOOTER_Y + 5, kTextAlignment.center)
+    gfx.drawTextAligned("*[A]* Done", 386, FOOTER_Y + 5, kTextAlignment.right)
     gfx.setImageDrawMode(gfx.kDrawModeCopy)
 end
 

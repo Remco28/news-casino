@@ -288,8 +288,8 @@ function Roulette.draw()
         gfx.drawTextAligned("WINNER: " .. string.upper(Roulette.wonTopic) .. "!", 200, 221, kTextAlignment.center)
         gfx.setImageDrawMode(gfx.kDrawModeCopy)
     else
-        gfx.drawText("Crank or [A] Spin", 10, 222)
-        gfx.drawTextAligned("[B] Lobby", 390, 222, kTextAlignment.right)
+        gfx.drawText("[B] Lobby", 10, 222)
+        gfx.drawTextAligned("Crank / [A] Spin", 390, 222, kTextAlignment.right)
     end
 end
 

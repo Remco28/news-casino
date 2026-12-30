@@ -90,7 +90,7 @@ function QRCode.draw()
         if QRCode.story then
             gfx.drawText("ID: " .. tostring(QRCode.story.id), rx, 166)
         end
-        gfx.drawText("*[A/B]* Back", rx, 198)
+        gfx.drawText("*[B/A]* Back", rx, 198)
     elseif QRCode.errMsg then
         gfx.drawTextAligned("*QR Error*", 200, 88, kTextAlignment.center)
         gfx.drawTextAligned(QRCode.errMsg, 200, 114, kTextAlignment.center)

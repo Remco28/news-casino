@@ -28,6 +28,7 @@ Sync.attemptId = 0
 Sync.startedMs = 0
 Sync.wifiStartedMs = 0
 Sync.wifiReady = false
+Sync.wifiRequested = false
 Sync.wifiErr = nil
 Sync.requestDone = false
 Sync.requestErr = nil
@@ -46,7 +47,8 @@ local function closeNetwork()
         end)
         Sync.conn = nil
     end
-    if playdate.network and playdate.network.setEnabled then
+    if Sync.wifiRequested and playdate.network and playdate.network.setEnabled then
+        Sync.wifiRequested = false
         pcall(function()
             playdate.network.setEnabled(false)
         end)
@@ -65,6 +67,24 @@ end
 function Sync.abort(label)
     Sync.attemptId = Sync.attemptId + 1
     failSync(label or "")
+end
+
+-- Non-blocking teardown for gameWillTerminate(): never call blocking network close/setEnabled
+-- while the OS or Windows Simulator is already shutting down.
+function Sync.onTerminate()
+    Sync.attemptId = Sync.attemptId + 1
+    if Sync.conn then
+        pcall(function()
+            Sync.conn:setRequestCallback(nil)
+            Sync.conn:setRequestCompleteCallback(nil)
+            Sync.conn:setConnectionClosedCallback(nil)
+        end)
+        Sync.conn = nil
+    end
+    Sync.wifiRequested = false
+    Sync.chunks = nil
+    Sync.rawBody = nil
+    Sync.state = "IDLE"
 end
 
 function Sync.isActive()
@@ -156,6 +176,7 @@ function Sync.update(canDecodeNow)
         local myAttempt = Sync.attemptId
         Sync.state = "WAIT_WIFI"
         Sync.wifiStartedMs = nowMs()
+        Sync.wifiRequested = true
         playdate.network.setEnabled(true, function(err)
             if Sync.attemptId ~= myAttempt then
                 return

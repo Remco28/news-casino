@@ -284,10 +284,10 @@ function Craps.draw()
         gfx.setImageDrawMode(gfx.kDrawModeCopy)
     end
 
-    -- Footer
+    -- Footer (spatially matched: [B] left, [A] right)
     gfx.drawLine(0, 218, 400, 218)
-    gfx.drawText("Shake or [A] Roll 2d6", 10, 222)
-    gfx.drawTextAligned("[B] Lobby", 390, 222, kTextAlignment.right)
+    gfx.drawText("[B] Lobby", 10, 222)
+    gfx.drawTextAligned("Shake / [A] Roll", 390, 222, kTextAlignment.right)
 end
 
 return Craps
