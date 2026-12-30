@@ -31,7 +31,7 @@ def _validate_playdate_fixture(path: pathlib.Path, expected_count: int, max_byte
 
         assert s["topic"] in CANONICAL_TOPICS
         assert 8 <= len(s["headline"]) <= MAX_HEADLINE_LEN
-        assert 40 <= len(s["blurb"]) <= MAX_BLURB_LEN
+        assert 200 <= len(s["blurb"]) <= MAX_BLURB_LEN
         assert 1 <= len(s["sources"]) <= MAX_SOURCES_LEN
 
         # Strict printable ASCII for Playdate bitmap fonts.
@@ -63,9 +63,13 @@ def test_stress_420_fixture_stays_well_under_playdate_budget():
 
 
 def test_edge_fixtures_valid():
-    _validate_playdate_fixture(FIXTURES_DIR / "edge-1story.json", expected_count=1, max_bytes=4_000)
+    one = _validate_playdate_fixture(FIXTURES_DIR / "edge-1story.json", expected_count=1, max_bytes=4_000)
+    assert one["stories"][0]["topic"] == "Science"
+    assert "Antarctic" in one["stories"][0]["headline"] or "Ice" in one["stories"][0]["headline"]
+
     data = _validate_playdate_fixture(FIXTURES_DIR / "edge-1topic.json", expected_count=8, max_bytes=12_000)
     assert {s["topic"] for s in data["stories"]} == {"Tech"}
+    assert "Pacific Nations" not in data["stories"][0]["headline"]
 
 
 def test_lua_craps_2d6_odds_match_volume_tiers():

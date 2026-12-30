@@ -1,4 +1,4 @@
-"""Schemas, deterministic ASCII/currency normalization, and output safety checks."""
+"""Schemas, deterministic ASCII/currency/fraction normalization, and output safety checks."""
 
 from __future__ import annotations
 
@@ -19,12 +19,36 @@ CANONICAL_TOPICS: tuple[str, ...] = (
 TOPIC_SET: frozenset[str] = frozenset(CANONICAL_TOPICS)
 
 MAX_HEADLINE_LEN = 55
+MIN_BLURB_LEN = 120
 MAX_BLURB_LEN = 260
 MAX_SOURCES_LEN = 48
 
 STORY_ID_RE = re.compile(r"^\d{6}-[0-9a-f]{8}$")
 
-# Explicit replacements before NFKD transliteration so facts/currencies aren't dropped.
+# Explicit Unicode fractions mapped BEFORE NFKD so "1¼%" never becomes "114%".
+_FRACTION_MAP: dict[str, str] = {
+    "\u00bc": "1/4",
+    "\u00bd": "1/2",
+    "\u00be": "3/4",
+    "\u2150": "1/7",
+    "\u2151": "1/9",
+    "\u2152": "1/10",
+    "\u2153": "1/3",
+    "\u2154": "2/3",
+    "\u2155": "1/5",
+    "\u2156": "2/5",
+    "\u2157": "3/5",
+    "\u2158": "4/5",
+    "\u2159": "1/6",
+    "\u215a": "5/6",
+    "\u215b": "1/8",
+    "\u215c": "3/8",
+    "\u215d": "5/8",
+    "\u215e": "7/8",
+    "\u2044": "/",
+}
+
+# Explicit punctuation, currency, and Latin-extended replacements before NFKD.
 _CHAR_MAP: dict[str, str] = {
     "\u2018": "'",
     "\u2019": "'",
@@ -45,6 +69,16 @@ _CHAR_MAP: dict[str, str] = {
     "£": "GBP ",
     "€": "EUR ",
     "¥": "JPY ",
+    "₹": "INR ",
+    "₩": "KRW ",
+    "₽": "RUB ",
+    "₴": "UAH ",
+    "₺": "TRY ",
+    "₦": "NGN ",
+    "₱": "PHP ",
+    "₫": "VND ",
+    "฿": "THB ",
+    "₪": "ILS ",
     "¢": " cents",
     "°": " deg ",
     "×": "x",
@@ -78,6 +112,7 @@ _SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"/home/[a-zA-Z0-9._-]+/"),
     re.compile(r"/etc/shadow|/etc/passwd"),
     re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"),
+    re.compile(r"[?&](?:token|api_key|apikey|secret|auth|password|key)=[^&\s]{8,}", re.IGNORECASE),
 )
 
 _URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
@@ -114,12 +149,12 @@ PASS2_JSON_SCHEMA: dict[str, Any] = {
     "properties": {
         "topic": {"type": "string", "enum": list(CANONICAL_TOPICS)},
         "headline": {"type": "string", "minLength": 8, "maxLength": 70},
-        "blurb": {"type": "string", "minLength": 40, "maxLength": 340},
+        "blurb": {"type": "string", "minLength": 120, "maxLength": 340},
         "body": {
             "type": "array",
             "items": {"type": "string", "minLength": 20},
-            "minItems": 1,
-            "maxItems": 6,
+            "minItems": 2,
+            "maxItems": 4,
         },
     },
     "required": ["topic", "headline", "blurb", "body"],
@@ -127,24 +162,39 @@ PASS2_JSON_SCHEMA: dict[str, Any] = {
 }
 
 
+def has_unsafe_numeric_unicode(text: str) -> list[str]:
+    """Detect unmapped currency (Sc) or numeric (No) symbols that NFKD/ASCII would corrupt."""
+    bad: list[str] = []
+    for ch in text:
+        if ord(ch) < 128 or ch in _FRACTION_MAP or ch in _CHAR_MAP:
+            continue
+        cat = unicodedata.category(ch)
+        if cat in ("Sc", "No"):
+            bad.append(f"U+{ord(ch):04X}")
+    return bad
+
+
 def to_plain_ascii(text: str) -> str:
     """Deterministically normalize Unicode text to printable ASCII (0x20-0x7E)."""
     if not isinstance(text, str):
         return ""
     out_chars: list[str] = []
-    for ch in text:
-        if ch in _CHAR_MAP:
+    for idx, ch in enumerate(text):
+        if ch in _FRACTION_MAP:
+            # Separate leading digit from fraction: "1¼%" -> "1 1/4%"
+            if idx > 0 and text[idx - 1].isdigit():
+                out_chars.append(" ")
+            out_chars.append(_FRACTION_MAP[ch])
+        elif ch in _CHAR_MAP:
             out_chars.append(_CHAR_MAP[ch])
         else:
             out_chars.append(ch)
     replaced = "".join(out_chars)
     normalized = unicodedata.normalize("NFKD", replaced)
     ascii_only = normalized.encode("ascii", "ignore").decode("ascii")
-    # Collapse whitespace & control chars into single spaces.
     cleaned = re.sub(r"[\x00-\x1f\x7f]+", " ", ascii_only)
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
-    # Tidy spacing around currency prefixes like "GBP  5bn" -> "GBP 5bn"
-    cleaned = re.sub(r"\s+([,.;:!?])", r"\1", cleaned)
+    cleaned = re.sub(r"\s+([,.;:!?%])", r"\1", cleaned)
     return cleaned
 
 
@@ -152,14 +202,12 @@ def truncate_clean(text: str, max_len: int) -> str:
     """Truncate text cleanly at a sentence or word boundary without exceeding max_len."""
     if len(text) <= max_len:
         return text
-    # Try last complete sentence that fits cleanly (and keeps >= 60% of budget).
     min_keep = int(max_len * 0.6)
     slice_head = text[:max_len]
     for sep in (". ", "! ", "? "):
         idx = slice_head.rfind(sep)
         if idx >= min_keep:
             return slice_head[: idx + 1].rstrip()
-    # Fall back to word boundary with ellipsis.
     cut = text[: max(1, max_len - 3)]
     if " " in cut:
         cut = cut.rsplit(" ", 1)[0]
@@ -180,6 +228,12 @@ def is_safe_http_url(url: str) -> bool:
     if not parsed.hostname:
         return False
     if parsed.username or parsed.password:
+        return False
+    try:
+        port = parsed.port
+    except ValueError:
+        return False
+    if port is not None and port not in (80, 443):
         return False
     return True
 
@@ -219,8 +273,13 @@ def validate_and_sanitize_story(
     raw_blurb = str(raw.get("blurb") or "").strip()
     raw_body = raw.get("body")
 
-    if not isinstance(raw_body, list) or not raw_body:
-        errors.append("body must be a non-empty list of paragraphs")
+    # Reject unmapped Unicode currency/numeric characters before NFKD can drop them.
+    bad_nums = has_unsafe_numeric_unicode(raw_headline + " " + raw_blurb)
+    if bad_nums:
+        errors.append(f"unmapped numeric/currency Unicode symbol: {', '.join(bad_nums)}")
+
+    if not isinstance(raw_body, list) or len(raw_body) < 2 or len(raw_body) > 4:
+        errors.append("body must contain 2 to 4 paragraphs")
         body_clean: list[str] = []
     else:
         body_clean = []
@@ -232,24 +291,27 @@ def validate_and_sanitize_story(
             if p_clean:
                 if _HTML_TAG_RE.search(p_clean):
                     errors.append("body contains HTML tags")
+                if _URL_RE.search(p_clean):
+                    errors.append("URL embedded in body paragraph")
                 body_clean.append(p_clean)
-        if not body_clean:
-            errors.append("body paragraphs empty after cleaning")
+        if len(body_clean) < 2:
+            errors.append("body must have at least 2 non-empty paragraphs")
 
     headline_ascii = to_plain_ascii(raw_headline)
     blurb_ascii = to_plain_ascii(raw_blurb)
 
     if len(headline_ascii) < 8:
         errors.append("headline too short after ASCII normalization")
-    if len(blurb_ascii) < 40:
-        errors.append("blurb too short after ASCII normalization")
-    if _URL_RE.search(headline_ascii) or _URL_RE.search(blurb_ascii):
+    if len(blurb_ascii) < MIN_BLURB_LEN:
+        errors.append(f"blurb shorter than {MIN_BLURB_LEN} chars after ASCII normalization")
+    if _URL_RE.search(raw_headline) or _URL_RE.search(headline_ascii) or _URL_RE.search(blurb_ascii):
         errors.append("URL embedded in headline or blurb")
-    if _HTML_TAG_RE.search(headline_ascii) or _HTML_TAG_RE.search(blurb_ascii):
+    if _HTML_TAG_RE.search(raw_headline) or _HTML_TAG_RE.search(headline_ascii) or _HTML_TAG_RE.search(blurb_ascii):
         errors.append("HTML tag embedded in headline or blurb")
 
     headline_ascii = truncate_clean(headline_ascii, MAX_HEADLINE_LEN)
     blurb_ascii = truncate_clean(blurb_ascii, MAX_BLURB_LEN)
+    web_headline = raw_headline if len(raw_headline) <= 90 else headline_ascii
 
     # Validate attached sources (server-owned, never LLM-generated).
     clean_sources: list[dict[str, str]] = []
@@ -268,9 +330,18 @@ def validate_and_sanitize_story(
 
     sources_label = truncate_clean(", ".join(seen_names), MAX_SOURCES_LEN)
 
-    # Secret / PII output scan across every generated string.
-    combined = "\n".join([headline_ascii, blurb_ascii, *body_clean])
-    secret_hits = scan_for_secrets(combined, extra_forbidden=extra_forbidden)
+    # Scan EVERY final exported field including full web_headline and source URLs (F01).
+    scan_fields = [
+        raw_headline,
+        web_headline,
+        headline_ascii,
+        raw_blurb,
+        blurb_ascii,
+        *body_clean,
+        *(s["name"] for s in clean_sources),
+        *(s["url"] for s in clean_sources),
+    ]
+    secret_hits = scan_for_secrets("\n".join(scan_fields), extra_forbidden=extra_forbidden)
     if secret_hits:
         errors.append(f"secret/PII pattern detected: {secret_hits[0]}")
 
@@ -280,7 +351,7 @@ def validate_and_sanitize_story(
     return {
         "topic": topic,
         "headline": headline_ascii,
-        "web_headline": raw_headline if len(raw_headline) <= 90 else headline_ascii,
+        "web_headline": web_headline,
         "blurb": blurb_ascii,
         "body": body_clean,
         "sources": clean_sources,

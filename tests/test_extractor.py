@@ -7,9 +7,11 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from pipeline.extractor import (
+    CandidateArticle,
     FetchTooLargeError,
     SSRFError,
     canonicalize_url,
+    extract_article_text,
     fetch_feed_candidates,
     is_public_ip,
     safe_fetch_bytes,
@@ -54,56 +56,83 @@ def test_validate_url_target_enforces_allowed_hosts():
         validate_url_target("https://evil.example.org/x", allowed_hosts=("www.bbc.com",))
 
 
-class _FakeResponse:
-    def __init__(self, status_code: int, chunks: list[bytes], headers: dict[str, str] | None = None):
-        self.status_code = status_code
+class _FakeUrllib3Response:
+    def __init__(self, status: int, chunks: list[bytes], headers: dict[str, str] | None = None):
+        self.status = status
         self._chunks = chunks
         self.headers = headers or {}
+        self.stream_read = False
 
-    def raise_for_status(self):
-        if self.status_code >= 400:
-            raise RuntimeError(f"HTTP {self.status_code}")
-
-    def iter_content(self, chunk_size: int = 16384):
+    def stream(self, amt: int = 16384, decode_content: bool = True):
+        self.stream_read = True
         yield from self._chunks
+
+    def release_conn(self):
+        pass
 
     def close(self):
         pass
 
 
-class _FakeSession:
-    def __init__(self, responses: dict[str, _FakeResponse]):
-        self._responses = responses
+class _FakePool:
+    def __init__(self, resp: _FakeUrllib3Response, recorded_calls: list[dict]):
+        self._resp = resp
+        self._recorded = recorded_calls
 
-    def get(self, url, **kwargs):
-        return self._responses[url]
+    def request(self, method, target, **kwargs):
+        self._recorded.append({"method": method, "target": target, **kwargs})
+        return self._resp
+
+    def close(self):
+        pass
 
 
-def test_safe_fetch_blocks_redirect_to_localhost(monkeypatch):
-    monkeypatch.setattr("pipeline.extractor.validate_url_target", lambda u, allowed_hosts=(): (
-        (_ for _ in ()).throw(SSRFError("loopback")) if "127.0.0.1" in u else u
-    ))
-    sess = _FakeSession({
-        "https://public.example/start": _FakeResponse(302, [], headers={"Location": "http://127.0.0.1/admin"}),
-    })
+def test_safe_fetch_blocks_redirect_to_localhost_and_skips_redirect_body(monkeypatch):
+    def fake_resolve(u, allowed_hosts=()):
+        if "127.0.0.1" in u:
+            raise SSRFError("loopback")
+        return u, "93.184.216.34"
+
+    redirect_resp = _FakeUrllib3Response(
+        302,
+        [b"HUGE REDIRECT BODY"],
+        headers={"Location": "http://127.0.0.1/admin"},
+    )
+    recorded: list[dict] = []
+
+    def fake_pinned(url, *, pinned_ip, headers, connect_timeout, read_timeout):
+        recorded.append({"url": url, "pinned_ip": pinned_ip, "headers": headers})
+        return redirect_resp
+
+    monkeypatch.setattr("pipeline.extractor.resolve_and_validate_target", fake_resolve)
+    monkeypatch.setattr("pipeline.extractor._pinned_urllib3_request", fake_pinned)
+
     with pytest.raises(SSRFError):
-        safe_fetch_bytes("https://public.example/start", session=sess)
+        safe_fetch_bytes("https://public.example/start")
+    assert not redirect_resp.stream_read
+    assert recorded[0]["pinned_ip"] == "93.184.216.34"
 
 
 def test_safe_fetch_enforces_streamed_byte_cap(monkeypatch):
-    monkeypatch.setattr("pipeline.extractor.validate_url_target", lambda u, allowed_hosts=(): u)
-    sess = _FakeSession({
-        "https://public.example/big": _FakeResponse(200, [b"a" * 600, b"b" * 600]),
-    })
+    resp = _FakeUrllib3Response(200, [b"a" * 600, b"b" * 600])
+    monkeypatch.setattr(
+        "pipeline.extractor.resolve_and_validate_target",
+        lambda u, allowed_hosts=(): (u, "93.184.216.34"),
+    )
+    monkeypatch.setattr(
+        "pipeline.extractor._pinned_urllib3_request",
+        lambda *a, **k: resp,
+    )
     with pytest.raises(FetchTooLargeError):
-        safe_fetch_bytes("https://public.example/big", max_bytes=1000, session=sess)
+        safe_fetch_bytes("https://public.example/big", max_bytes=1000)
 
 
-def test_fetch_feed_candidates_filters_old_and_seen(monkeypatch):
+def test_fetch_feed_candidates_filters_old_undated_future_malformed_and_offhost(monkeypatch, tmp_path):
     now_dt = datetime.now(timezone.utc)
     now_ts = int(now_dt.timestamp())
     fresh_pub = format_datetime(now_dt - timedelta(hours=3))
     stale_pub = format_datetime(now_dt - timedelta(days=10))
+    future_pub = format_datetime(now_dt + timedelta(hours=24))
 
     rss_xml = f"""<?xml version="1.0" encoding="UTF-8"?>
     <rss version="2.0"><channel><title>Test Feed</title>
@@ -125,15 +154,46 @@ def test_fetch_feed_candidates_filters_old_and_seen(monkeypatch):
         <pubDate>{stale_pub}</pubDate>
         <description>Old summary text.</description>
       </item>
+      <item>
+        <title>Undated Story</title>
+        <link>https://www.bbc.com/news/undated</link>
+        <description>Missing pubDate must be rejected.</description>
+      </item>
+      <item>
+        <title>Far Future Story</title>
+        <link>https://www.bbc.com/news/future</link>
+        <pubDate>{future_pub}</pubDate>
+        <description>Future pubDate must be rejected.</description>
+      </item>
+      <item>
+        <title>Malformed Port Story</title>
+        <link>https://www.bbc.com:notaport/news/bad</link>
+        <pubDate>{fresh_pub}</pubDate>
+        <description>Bad port must not crash feed.</description>
+      </item>
+      <item>
+        <title>Offhost Evil Story</title>
+        <link>https://evil.example.org/phish</link>
+        <pubDate>{fresh_pub}</pubDate>
+        <description>{"Long full text payload " * 120}</description>
+      </item>
     </channel></rss>""".encode("utf-8")
 
     monkeypatch.setattr("pipeline.extractor.safe_fetch_bytes", lambda *a, **k: (rss_xml, "https://feeds.bbci.co.uk/news/world/rss.xml"))
+    monkeypatch.setattr(
+        "pipeline.extractor.resolve_and_validate_target",
+        lambda u, allowed_hosts=(): (
+            (_ for _ in ()).throw(SSRFError("offhost"))
+            if "evil.example.org" in u
+            else (canonicalize_url(u), "93.184.216.34")
+        ),
+    )
 
     feed_cfg = {
         "name": "BBC World",
         "url": "https://feeds.bbci.co.uk/news/world/rss.xml",
         "topic": "World",
-        "max_per_run": 5,
+        "max_per_run": 10,
         "allowed_hosts": ["feeds.bbci.co.uk", "www.bbc.com"],
     }
     cands, metric = fetch_feed_candidates(
@@ -146,4 +206,41 @@ def test_fetch_feed_candidates_filters_old_and_seen(monkeypatch):
     assert len(cands) == 1
     assert cands[0].canonical_url == "https://www.bbc.com/news/fresh"
     assert metric["skipped_seen"] == 1
-    assert metric["skipped_old"] == 1
+    assert metric["skipped_old"] == 3  # stale + undated + future
+    assert metric["error"] is None
+
+    # F03: feedparser must NEVER open a local file path when feed body contains a filename.
+    secret_feed = tmp_path / "local_secret.xml"
+    secret_feed.write_text(
+        "<rss version='2.0'><channel><item><title>LOCAL_SECRET_FILE</title>"
+        f"<link>https://www.bbc.com/news/leak</link><pubDate>{fresh_pub}</pubDate>"
+        "</item></channel></rss>",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        "pipeline.extractor.safe_fetch_bytes",
+        lambda *a, **k: (str(secret_feed).encode("utf-8"), "https://feeds.bbci.co.uk/news/world/rss.xml"),
+    )
+    cands_secret, _ = fetch_feed_candidates(
+        feed_cfg, now_ts=now_ts, max_age_hours=72, is_seen_fn=lambda _: False, extraction_cfg={}
+    )
+    assert cands_secret == []
+
+
+def test_extract_article_text_blocks_rss_fallback_on_ssrf(monkeypatch):
+    monkeypatch.setattr(
+        "pipeline.extractor.validate_url_target",
+        lambda u, allowed_hosts=(): (_ for _ in ()).throw(SSRFError("off-host")),
+    )
+    cand = CandidateArticle(
+        candidate_id="C1",
+        feed_name="BBC World",
+        topic="World",
+        canonical_url="https://evil.example.org/story",
+        raw_title="Offhost RSS Injection",
+        rss_teaser="Short teaser",
+        rss_body_text="Long injected article text " * 120,
+        published_ts=1798617600,
+        allowed_hosts=("www.bbc.com",),
+    )
+    assert extract_article_text(cand, extraction_cfg={}) is None

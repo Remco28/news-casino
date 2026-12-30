@@ -43,6 +43,8 @@ function Reader.open(story, onFinish)
     Reader.enteredMs = playdate.getCurrentTimeMilliseconds()
     Reader.onFinish = onFinish
     QRCode.close()
+    -- Flush accumulated crank movement from previous scene.
+    playdate.getCrankChange()
 
     local _, _, _, _, _, _, _, maxScroll = measureLayout(story)
     Reader.maxScrollY = maxScroll
@@ -65,6 +67,7 @@ function Reader.update(dt)
 
     -- 200ms scene-entry debounce so game spin/roll inputs cannot accidentally dismiss a card.
     if (playdate.getCurrentTimeMilliseconds() - Reader.enteredMs) < 200 then
+        playdate.getCrankChange()
         return
     end
 
@@ -93,11 +96,15 @@ function Reader.update(dt)
     if playdate.buttonJustPressed(playdate.kButtonA) then
         local finishedStory = Reader.story
         local cb = Reader.onFinish
-        Audio.stampDone()
-        Store.dismissStory(finishedStory.id)
+        local dismissedOk = Store.dismissStory(finishedStory.id)
+        if dismissedOk then
+            Audio.stampDone()
+        else
+            Audio.uiBlip()
+        end
         Reader.close()
         if cb then
-            cb("done", finishedStory)
+            cb(dismissedOk and "done" or "keep", finishedStory)
         end
         return
     end

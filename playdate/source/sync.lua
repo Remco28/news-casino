@@ -24,6 +24,8 @@ Sync.conn = nil
 Sync.chunks = nil
 Sync.totalBytes = 0
 Sync.rawBody = nil
+Sync.fetchedAt = nil
+Sync.queuedManualSync = false
 Sync.attemptId = 0
 Sync.startedMs = 0
 Sync.wifiStartedMs = 0
@@ -33,19 +35,27 @@ Sync.wifiErr = nil
 Sync.requestDone = false
 Sync.requestErr = nil
 
+local VALID_TOPICS = {}
+for i = 1, #Logic.TOPICS do
+    VALID_TOPICS[Logic.TOPICS[i]] = true
+end
+
 local function nowMs()
     return playdate.getCurrentTimeMilliseconds()
 end
 
 local function closeNetwork()
     if Sync.conn then
-        pcall(function()
-            Sync.conn:setRequestCallback(nil)
-            Sync.conn:setRequestCompleteCallback(nil)
-            Sync.conn:setConnectionClosedCallback(nil)
-            Sync.conn:close()
-        end)
+        local conn = Sync.conn
         Sync.conn = nil
+        pcall(function()
+            conn:setRequestCallback(nil)
+            conn:setRequestCompleteCallback(nil)
+            conn:setConnectionClosedCallback(nil)
+        end)
+        pcall(function()
+            conn:close()
+        end)
     end
     if Sync.wifiRequested and playdate.network and playdate.network.setEnabled then
         Sync.wifiRequested = false
@@ -59,6 +69,8 @@ local function failSync(label)
     closeNetwork()
     Sync.chunks = nil
     Sync.rawBody = nil
+    Sync.fetchedAt = nil
+    Sync.queuedManualSync = false
     Sync.totalBytes = 0
     Sync.state = "IDLE"
     Sync.statusText = label or "Offline"
@@ -67,6 +79,14 @@ end
 function Sync.abort(label)
     Sync.attemptId = Sync.attemptId + 1
     failSync(label or "")
+end
+
+-- Preserve IDLE status and already-downloaded DECODE_PENDING payloads across lock/sleep.
+function Sync.onLock()
+    if Sync.state == "IDLE" or Sync.state == "DECODE_PENDING" then
+        return
+    end
+    Sync.abort("Paused")
 end
 
 -- Non-blocking teardown for gameWillTerminate(): never call blocking network close/setEnabled
@@ -93,6 +113,13 @@ end
 
 -- Safe to call from anywhere (startup, button handler, System Menu) because it only sets state.
 function Sync.request(manual)
+    if Sync.state == "DECODE_PENDING" then
+        if manual then
+            Sync.queuedManualSync = true
+            return true
+        end
+        return false
+    end
     if Sync.state ~= "IDLE" then
         return false
     end
@@ -115,6 +142,8 @@ function Sync.request(manual)
     Sync.chunks = {}
     Sync.totalBytes = 0
     Sync.rawBody = nil
+    Sync.fetchedAt = nil
+    Sync.queuedManualSync = false
     Sync.statusText = "Syncing..."
     Sync.state = "REQUEST_WIFI"
     return true
@@ -147,12 +176,28 @@ local function validateFeedPayload(data)
     if ver ~= 1 then
         return false, "Update app"
     end
+    local genAt = tonumber(data.generated_at)
+    if not Logic.isClockPlausible(genAt) then
+        return false, "Bad timestamp"
+    end
     if type(data.stories) ~= "table" or #data.stories == 0 then
         return false, "Empty feed"
     end
-    -- Reject older edition rollbacks if we already have a newer generated_at.
-    if Store.edition and tonumber(Store.edition.generated_at) and tonumber(data.generated_at) then
-        if tonumber(data.generated_at) < tonumber(Store.edition.generated_at) then
+    for i = 1, #data.stories do
+        local s = data.stories[i]
+        if type(s) ~= "table"
+            or type(s.id) ~= "string" or #s.id == 0
+            or type(s.topic) ~= "string" or not VALID_TOPICS[s.topic]
+            or type(s.headline) ~= "string" or #s.headline == 0
+            or type(s.blurb) ~= "string"
+            or type(s.timestamp) ~= "number" or s.timestamp <= 0
+        then
+            return false, "Bad story data"
+        end
+    end
+    -- Reject older edition rollbacks only against a real live edition (never Demo Wire).
+    if Store.hasLiveEdition() and tonumber(Store.edition.generated_at) then
+        if genAt < tonumber(Store.edition.generated_at) then
             return false, "Stale feed"
         end
     end
@@ -209,6 +254,12 @@ function Sync.update(canDecodeNow)
         -- Called directly from playdate.update() so the OS permission coroutine yield works safely.
         local myAttempt = Sync.attemptId
         local conn = playdate.network.https.new(Sync.HOST, Sync.PORT, Sync.REASON)
+        if Sync.attemptId ~= myAttempt then
+            if conn then
+                pcall(function() conn:close() end)
+            end
+            return
+        end
         if not conn then
             failSync("Access denied")
             return
@@ -289,6 +340,7 @@ function Sync.update(canDecodeNow)
         end
 
         Sync.rawBody = table.concat(Sync.chunks)
+        Sync.fetchedAt = Store.unixNow()
         Sync.chunks = nil
         Sync.state = "DECODE_PENDING"
         return
@@ -299,22 +351,29 @@ function Sync.update(canDecodeNow)
             return
         end
         local body = Sync.rawBody
+        local fetchedAt = Sync.fetchedAt
+        local rerunManual = Sync.queuedManualSync
         Sync.rawBody = nil
+        Sync.fetchedAt = nil
+        Sync.queuedManualSync = false
         Sync.state = "IDLE"
 
         local ok, data = pcall(json.decode, body)
         if not ok then
             Sync.statusText = "Bad JSON"
-            return
-        end
-        local valid, reason = validateFeedPayload(data)
-        if not valid then
-            Sync.statusText = reason or "Bad feed"
-            return
+        else
+            local valid, reason = validateFeedPayload(data)
+            if not valid then
+                Sync.statusText = reason or "Bad feed"
+            else
+                Store.stageSyncedEdition(data, fetchedAt)
+                Sync.statusText = "Synced"
+            end
         end
 
-        Store.stageSyncedEdition(data)
-        Sync.statusText = "Synced"
+        if rerunManual then
+            Sync.request(true)
+        end
     end
 end
 

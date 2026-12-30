@@ -141,6 +141,8 @@ function Slots.enter(onPickStory, onExit, lastKeptId)
     Slots.outcome = nil
     Slots.selectedReel = 2
     Slots.refreshPool()
+    -- Flush accumulated crank change from previous scene.
+    playdate.getCrankChange()
 end
 
 function Slots.exit()
@@ -149,7 +151,7 @@ function Slots.exit()
 end
 
 function Slots.isBusy()
-    return Slots.phase == "SPINNING" or Slots.phase == "LANDED"
+    return Slots.phase ~= "READY"
 end
 
 local function randomActiveTopic()
@@ -270,6 +272,8 @@ function Slots.update(dt)
         elseif playdate.buttonJustPressed(playdate.kButtonB) then
             -- Re-arm slots if player wants to spin again instead of picking.
             Slots.phase = "READY"
+            Slots.refreshPool()
+            playdate.getCrankChange()
             Audio.uiBlip()
         end
         return

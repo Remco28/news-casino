@@ -11,16 +11,42 @@ from pipeline.schemas import (
 )
 
 
-def test_currency_and_punctuation_preserved_in_ascii():
-    raw = "UK pledges £5bn and €12m — ‘bold’ plan for Łódź & Malmö…"
+def test_currency_fractions_and_punctuation_preserved_in_ascii():
+    raw = "UK pledges £5bn, €12m, ₹500 and rates rose 1¼% to 3½% — ‘bold’ plan for Łódź & Malmö…"
     out = to_plain_ascii(raw)
     assert "GBP 5bn" in out
     assert "EUR 12m" in out
+    assert "INR 500" in out
+    assert "1 1/4%" in out
+    assert "3 1/2%" in out
+    assert "114%" not in out
     assert "Lodz" in out
     assert "Malmo" in out
     assert "'" in out
     assert "..." in out
     assert all(32 <= ord(c) <= 126 for c in out)
+
+
+def test_validate_story_rejects_unmapped_numeric_unicode():
+    raw = {
+        "topic": "Business",
+        "headline": "Central Bank Adjusts Key Lending Rate",
+        "blurb": (
+            "Central bank officials raised the overnight benchmark by 50 basis points in ₮200 "
+            "liquidity operations across commercial clearing houses on Tuesday afternoon."
+        ),
+        "body": [
+            "Central bank officials raised the overnight benchmark by 50 basis points on Tuesday.",
+            "Commercial clearing houses reported normal settlement volumes after the announcement.",
+        ],
+    }
+    clean, errors = validate_and_sanitize_story(
+        raw,
+        fallback_topic="Business",
+        sources=[{"name": "BBC Business", "url": "https://www.bbc.com/news/biz-1"}],
+    )
+    assert clean is None
+    assert any("unmapped" in e.lower() for e in errors)
 
 
 def test_truncate_clean_prefers_sentence_boundary():
@@ -77,8 +103,14 @@ def test_validate_story_rejects_secret_leak():
     raw = {
         "topic": "Tech",
         "headline": "Server Update Released Today",
-        "blurb": "A leaked file from /home/frank/.codex/auth.json appeared in a report on Tuesday afternoon.",
-        "body": ["A leaked file from /home/frank/.codex/auth.json appeared in a report."],
+        "blurb": (
+            "A leaked file from /home/frank/.codex/auth.json appeared in a public diagnostics "
+            "report published by security researchers on Tuesday afternoon in London."
+        ),
+        "body": [
+            "A leaked file from /home/frank/.codex/auth.json appeared in a report.",
+            "Security teams revoked the exposed credentials shortly after disclosure.",
+        ],
     }
     clean, errors = validate_and_sanitize_story(
         raw,
@@ -87,3 +119,69 @@ def test_validate_story_rejects_secret_leak():
     )
     assert clean is None
     assert any("secret/PII" in e for e in errors)
+
+
+def test_validate_story_scans_long_web_headline_and_source_urls():
+    # Secret sits past the 55-char Playdate headline truncation cutoff.
+    raw = {
+        "topic": "Tech",
+        "headline": "Regional Power Grid Maintenance Schedule Released For /home/frank/.ssh/id_ed25519",
+        "blurb": (
+            "Grid operators published their spring maintenance timetable on Tuesday morning "
+            "covering three coastal substations across northern New Jersey and southern New York."
+        ),
+        "body": [
+            "Grid operators published their spring maintenance timetable on Tuesday morning.",
+            "Work crews will isolate backup transformers overnight to avoid service disruptions.",
+        ],
+    }
+    clean, errors = validate_and_sanitize_story(
+        raw,
+        fallback_topic="Tech",
+        sources=[{"name": "Ars", "url": "https://arstechnica.com/grid"}],
+    )
+    assert clean is None
+    assert any("secret/PII" in e for e in errors)
+
+    # Secret inside source URL must also be blocked.
+    clean_raw = {**raw, "headline": "Regional Power Grid Maintenance Schedule Released"}
+    clean2, errors2 = validate_and_sanitize_story(
+        clean_raw,
+        fallback_topic="Tech",
+        sources=[{"name": "Ars", "url": "https://arstechnica.com/leak?email=frank@example.com"}],
+    )
+    assert clean2 is None
+    assert any("secret/PII" in e for e in errors2)
+
+
+def test_validate_story_enforces_min_blurb_body_paragraphs_and_no_urls():
+    base_sources = [{"name": "BBC World", "url": "https://www.bbc.com/news/world-1"}]
+
+    # Blurb too short (< 120 chars) and 1-paragraph body
+    short_raw = {
+        "topic": "World",
+        "headline": "Council Approves Budget Measure",
+        "blurb": "The council approved the annual measure on Tuesday by a 9-2 vote.",
+        "body": ["Only one paragraph here."],
+    }
+    clean, errors = validate_and_sanitize_story(short_raw, fallback_topic="World", sources=base_sources)
+    assert clean is None
+    assert any("blurb shorter than" in e for e in errors)
+    assert any("2 to 4 paragraphs" in e for e in errors)
+
+    # Raw URL embedded in body
+    url_raw = {
+        "topic": "World",
+        "headline": "Council Approves Budget Measure",
+        "blurb": (
+            "The regional council approved its annual infrastructure spending measure on Tuesday "
+            "by a 9-2 vote, directing funds toward bridge repairs and transit signaling upgrades."
+        ),
+        "body": [
+            "The regional council approved its annual spending measure on Tuesday by a 9-2 vote.",
+            "Full tables were posted at https://example.com/budget-2026 for public inspection.",
+        ],
+    }
+    clean2, errors2 = validate_and_sanitize_story(url_raw, fallback_topic="World", sources=base_sources)
+    assert clean2 is None
+    assert any("URL embedded in body" in e for e in errors2)

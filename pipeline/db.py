@@ -104,17 +104,80 @@ def init_db(state_dir: pathlib.Path) -> sqlite3.Connection:
     return conn
 
 
+REQUIRED_TABLES = frozenset(
+    {"meta", "stories", "story_sources", "seen_urls", "runs", "editions"}
+)
+
+
 def open_existing_db(state_dir: pathlib.Path) -> sqlite3.Connection:
-    """Fail closed if the archive database does not exist."""
+    """Fail closed if the archive database is missing, empty, or uninitialized."""
     path = db_path_for(state_dir)
     if not path.exists():
         raise ArchiveNotInitializedError(
             f"Archive DB missing at {path}. Run 'init' explicitly to bootstrap a fresh archive."
         )
-    conn = sqlite3.connect(str(path))
+    try:
+        if path.stat().st_size == 0:
+            raise ArchiveNotInitializedError(
+                f"Archive DB at {path} is 0 bytes (damaged/uninitialized). "
+                "Restore from pipeline/state/backups/ or run 'init' explicitly."
+            )
+    except OSError as exc:
+        raise ArchiveNotInitializedError(f"Cannot stat archive DB at {path}: {exc}") from exc
+
+    uri = f"file:{path.resolve()}?mode=rw"
+    try:
+        conn = sqlite3.connect(uri, uri=True)
+    except sqlite3.DatabaseError as exc:
+        raise ArchiveNotInitializedError(
+            f"Cannot open archive DB at {path}: {exc}"
+        ) from exc
+
     conn.row_factory = sqlite3.Row
-    conn.executescript(SCHEMA_SQL)
+    try:
+        tables = {
+            row["name"]
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            ).fetchall()
+        }
+        missing = REQUIRED_TABLES - tables
+        if missing:
+            raise ArchiveNotInitializedError(
+                f"Archive DB at {path} is missing tables ({', '.join(sorted(missing))}). "
+                "Restore from backup or run 'init' explicitly."
+            )
+        init_row = conn.execute(
+            "SELECT value FROM meta WHERE key = 'initialized_at'"
+        ).fetchone()
+        if init_row is None or not str(init_row["value"]).strip():
+            raise ArchiveNotInitializedError(
+                f"Archive DB at {path} lacks initialized_at metadata. "
+                "Restore from backup or run 'init' explicitly."
+            )
+        conn.execute("PRAGMA foreign_keys=ON")
+    except ArchiveNotInitializedError:
+        conn.close()
+        raise
+    except sqlite3.DatabaseError as exc:
+        conn.close()
+        raise ArchiveNotInitializedError(
+            f"Archive DB at {path} failed integrity/schema check: {exc}"
+        ) from exc
     return conn
+
+
+def mark_synthetic_db(conn: sqlite3.Connection) -> None:
+    """Tag an archive as containing synthetic fixture data so publish refuses it."""
+    conn.execute(
+        "INSERT OR REPLACE INTO meta(key, value) VALUES('synthetic', '1')"
+    )
+    conn.commit()
+
+
+def is_synthetic_db(conn: sqlite3.Connection) -> bool:
+    row = conn.execute("SELECT value FROM meta WHERE key = 'synthetic'").fetchone()
+    return row is not None and str(row["value"]).strip() == "1"
 
 
 def backup_db(conn: sqlite3.Connection, state_dir: pathlib.Path, keep: int = 7) -> pathlib.Path:
@@ -172,7 +235,10 @@ def mark_url_seen(
         """
         INSERT INTO seen_urls(canonical_url, feed_name, first_seen_at, status)
         VALUES(?, ?, ?, ?)
-        ON CONFLICT(canonical_url) DO UPDATE SET status = excluded.status
+        ON CONFLICT(canonical_url) DO UPDATE SET
+            feed_name = excluded.feed_name,
+            first_seen_at = excluded.first_seen_at,
+            status = excluded.status
         """,
         (canonical_url, feed_name, now_ts, status),
     )
@@ -198,8 +264,13 @@ def insert_story(
     sources: list[dict[str, str]],
     sources_label: str,
     rank: int,
+    edition_date: str | None = None,
 ) -> None:
-    edition_date = datetime.fromtimestamp(now_ts, tz=timezone.utc).strftime("%Y-%m-%d")
+    resolved_edition_date = (
+        edition_date
+        if edition_date is not None
+        else datetime.fromtimestamp(now_ts, tz=timezone.utc).strftime("%Y-%m-%d")
+    )
     expires_at = now_ts + retention_days * 86400
     conn.execute(
         """
@@ -211,7 +282,7 @@ def insert_story(
         """,
         (
             story_id,
-            edition_date,
+            resolved_edition_date,
             topic,
             headline,
             web_headline,
@@ -293,6 +364,16 @@ def get_last_edition_at(conn: sqlite3.Connection) -> int:
 
 
 def get_last_published_edition(conn: sqlite3.Connection) -> dict[str, Any] | None:
+    """Return the most recent edition that was actually published to gh-pages."""
+    row = conn.execute(
+        "SELECT rev, generated_at, edition_at, story_count, playdate_sha256, published_at "
+        "FROM editions WHERE published_at IS NOT NULL ORDER BY rev DESC LIMIT 1"
+    ).fetchone()
+    return dict(row) if row else None
+
+
+def get_latest_exported_edition(conn: sqlite3.Connection) -> dict[str, Any] | None:
+    """Return the most recent exported edition (published or pending publish)."""
     row = conn.execute(
         "SELECT rev, generated_at, edition_at, story_count, playdate_sha256, published_at "
         "FROM editions ORDER BY rev DESC LIMIT 1"

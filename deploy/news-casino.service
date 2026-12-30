@@ -15,9 +15,9 @@ Type=oneshot
 User=nc-pipe
 Group=nc-pipe
 WorkingDirectory=/opt/news-casino
-RuntimeDirectory=news-casino
 Environment=PYTHON=/opt/news-casino/.venv/bin/python
-Environment=GIT_SSH_COMMAND=ssh -i /home/nc-pipe/.ssh/news_casino_deploy_key -o IdentitiesOnly=yes
+Environment="GIT_SSH_COMMAND=ssh -i /home/nc-pipe/.ssh/news_casino_deploy_key -o IdentitiesOnly=yes"
+Environment=REQUIRE_ISOLATED_WORKER=1
 ExecStart=/opt/news-casino/pipeline/run_daily.sh
 TimeoutStartSec=45m
 PrivateTmp=true

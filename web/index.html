@@ -326,7 +326,7 @@
 
   function isStoryExpired(story) {
     const nowSec = Math.floor(Date.now() / 1000);
-    return Boolean(story && story.timestamp && (nowSec - story.timestamp) > RETENTION_SEC);
+    return Boolean(story && story.timestamp && (nowSec - story.timestamp) >= RETENTION_SEC);
   }
 
   async function fetchWebJson(noCache) {
@@ -379,7 +379,11 @@
     browse.type = "button";
     browse.style.marginLeft = showRetry ? "8px" : "0";
     browse.addEventListener("click", () => {
-      window.location.hash = "";
+      if ((window.location.hash || "").replace(/^#/, "").trim()) {
+        window.location.hash = "";
+      } else {
+        boot(true);
+      }
     });
     actions.appendChild(browse);
     box.appendChild(actions);
@@ -497,7 +501,8 @@
 
   async function route() {
     if (!webData) return;
-    const rawHash = (window.location.hash || "").replace(/^#/, "").trim();
+    const requestedHash = window.location.hash || "";
+    const rawHash = requestedHash.replace(/^#/, "").trim();
     if (!rawHash) {
       renderBrowse();
       return;
@@ -507,18 +512,34 @@
       return;
     }
     if (Object.prototype.hasOwnProperty.call(webData.stories, rawHash)) {
-      renderArticle(webData.stories[rawHash]);
+      const existing = webData.stories[rawHash];
+      if (isStoryExpired(existing)) {
+        renderNotice("Story has left the 14-day wire", "Stories expire 14 days after publication.", false);
+        return;
+      }
+      renderArticle(existing);
       return;
     }
     // Retry once with cache revalidation in case CDN/browser served a stale web.json.
     try {
       webData = await fetchWebJson(true);
       updateHeader();
+      if ((window.location.hash || "") !== requestedHash) {
+        return;
+      }
       if (Object.prototype.hasOwnProperty.call(webData.stories, rawHash)) {
-        renderArticle(webData.stories[rawHash]);
+        const refreshed = webData.stories[rawHash];
+        if (isStoryExpired(refreshed)) {
+          renderNotice("Story has left the 14-day wire", "Stories expire 14 days after publication.", false);
+          return;
+        }
+        renderArticle(refreshed);
         return;
       }
     } catch (_) {
+      if ((window.location.hash || "") !== requestedHash) {
+        return;
+      }
       renderNotice("Connection error", "Could not refresh the latest wire edition. Check your connection and retry.", true);
       return;
     }

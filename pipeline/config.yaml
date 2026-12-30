@@ -9,7 +9,7 @@ settings:
   web_base_url: "https://remco28.github.io/news-casino/"
   state_dir: "pipeline/state"
   output_dir: "site_build"
-  max_run_seconds: 2700  # 45-minute total budget
+  max_run_seconds: 2280  # 38-minute generation cap (7m reserve inside systemd 45m timeout)
 
 llm:
   provider: "claude_cli"  # claude_cli | codex_cli (gated) | mock

@@ -64,6 +64,8 @@ function Roulette.enter(onPickStory, onExit, lastKeptId)
     Roulette.wonTopic = nil
     Roulette.refreshPool()
     Roulette.lastPegIndex = math.floor((Roulette.angle % 360) / PEG_STEP)
+    -- Flush accumulated crank change from Lobby/Reader so entering never triggers a phantom spin.
+    playdate.getCrankChange()
 end
 
 function Roulette.exit()
@@ -131,16 +133,15 @@ function Roulette.update(dt)
         end
     end
 
-    -- A-button fallback spin when crank is docked (or for quick one-handed play).
+    -- A-button fallback spin when crank is docked (wide range covers full 360-degree wheel).
     if Roulette.phase == "READY" and playdate.buttonJustPressed(playdate.kButtonA) then
-        Roulette.velocity = 540 + math.random(0, 320)
+        Roulette.velocity = 480 + math.random(0, 580)
         Roulette.armed = true
         Roulette.phase = "SPINNING"
     end
 
     -- Advance wheel rotation and detect peg crossings along swept angle.
     if math.abs(Roulette.velocity) > 0.1 then
-        local prevAngle = Roulette.angle
         Roulette.angle = (Roulette.angle + Roulette.velocity * clampedDt) % 360
         if Roulette.angle < 0 then
             Roulette.angle = Roulette.angle + 360
@@ -156,17 +157,18 @@ function Roulette.update(dt)
 
         -- Frame-rate-independent exponential friction decay.
         Roulette.velocity = Roulette.velocity * (0.974 ^ (clampedDt * 60))
+    end
 
-        if Roulette.armed and math.abs(Roulette.velocity) < STOP_VEL then
-            Roulette.velocity = 0
-            local sl = Logic.sliceAtPointer(Roulette.slices, Roulette.angle)
-            Roulette.wonTopic = sl and sl.topic or nil
-            Roulette.phase = "LANDED"
-            Roulette.landTimer = 0.55
-            Audio.winChime()
-        elseif not Roulette.armed and math.abs(Roulette.velocity) < 5 then
-            Roulette.velocity = 0
-        end
+    -- Keep landing check outside the velocity > 0.1 guard so counter-cranking to 0 always lands.
+    if Roulette.armed and math.abs(Roulette.velocity) < STOP_VEL then
+        Roulette.velocity = 0
+        local sl = Logic.sliceAtPointer(Roulette.slices, Roulette.angle)
+        Roulette.wonTopic = sl and sl.topic or nil
+        Roulette.phase = "LANDED"
+        Roulette.landTimer = 0.55
+        Audio.winChime()
+    elseif not Roulette.armed and math.abs(Roulette.velocity) < 5 then
+        Roulette.velocity = 0
     end
 end
 

@@ -1,20 +1,22 @@
-"""SSRF-hardened RSS fetcher, URL canonicalizer, and article text extractor."""
+"""SSRF-hardened RSS fetcher (IP-pinned against DNS rebinding), URL canonicalizer, and article extractor."""
 
 from __future__ import annotations
 
 import calendar
 import html
+import io
 import ipaddress
 import re
 import socket
+import ssl
 import time
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urljoin, urlparse, urlunparse
 
 import feedparser
-import requests
 import trafilatura
+import urllib3
 
 _TRACKING_PARAM_PREFIXES = ("utm_", "mc_", "fbclid", "gclid", "yclid", "igshid", "ns_", "at_")
 _TRACKING_PARAMS = frozenset({"ref", "ref_src", "ref_url", "source", "cmpid", "ocid", "s"})
@@ -44,7 +46,12 @@ class CandidateArticle:
 
 def canonicalize_url(url: str) -> str:
     """Normalize scheme/host, drop fragments and tracking parameters."""
-    parsed = urlparse(url.strip())
+    try:
+        parsed = urlparse(url.strip())
+        port = parsed.port
+    except ValueError as exc:
+        raise SSRFError(f"Malformed URL: {exc}") from exc
+
     scheme = parsed.scheme.lower()
     if scheme not in ("http", "https"):
         raise SSRFError(f"Unsupported URL scheme: {scheme!r}")
@@ -52,13 +59,13 @@ def canonicalize_url(url: str) -> str:
         raise SSRFError("Credentials in URL are forbidden")
     if not parsed.hostname:
         raise SSRFError("URL missing hostname")
-    if parsed.port is not None and parsed.port not in (80, 443):
-        raise SSRFError(f"Non-standard port blocked: {parsed.port}")
+    if port is not None and port not in (80, 443):
+        raise SSRFError(f"Non-standard port blocked: {port}")
 
     host = parsed.hostname.lower().rstrip(".")
     netloc = host
-    if parsed.port and not ((scheme == "http" and parsed.port == 80) or (scheme == "https" and parsed.port == 443)):
-        netloc = f"{host}:{parsed.port}"
+    if port and not ((scheme == "http" and port == 80) or (scheme == "https" and port == 443)):
+        netloc = f"{host}:{port}"
 
     kept_params = []
     for key, val in parse_qsl(parsed.query, keep_blank_values=False):
@@ -93,8 +100,8 @@ def is_public_ip(ip_str: str) -> bool:
     )
 
 
-def validate_url_target(url: str, allowed_hosts: tuple[str, ...] = ()) -> str:
-    """Validate URL syntax, optional host allowlist, and resolved public IPs."""
+def resolve_and_validate_target(url: str, allowed_hosts: tuple[str, ...] = ()) -> tuple[str, str]:
+    """Validate URL syntax, host allowlist, and return (canonical_url, validated_public_ip)."""
     canon = canonicalize_url(url)
     parsed = urlparse(canon)
     host = (parsed.hostname or "").lower()
@@ -104,29 +111,87 @@ def validate_url_target(url: str, allowed_hosts: tuple[str, ...] = ()) -> str:
         if host not in allowed_lower:
             raise SSRFError(f"Host {host!r} not in allowed_hosts")
 
-    # Reject raw IP literals unless strictly public.
     try:
         ipaddress.ip_address(host)
         if not is_public_ip(host):
             raise SSRFError(f"Blocked non-public IP literal: {host}")
-        return canon
+        return canon, host
     except ValueError:
         pass
 
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
     try:
-        infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80), type=socket.SOCK_STREAM)
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     except socket.gaierror as exc:
         raise SSRFError(f"DNS lookup failed for {host}: {exc}") from exc
 
     if not infos:
         raise SSRFError(f"No DNS records returned for {host}")
 
-    for family, _, _, _, sockaddr in infos:
+    first_ip: str | None = None
+    for _, _, _, _, sockaddr in infos:
         ip_str = sockaddr[0]
         if not is_public_ip(ip_str):
             raise SSRFError(f"Host {host!r} resolved to non-public IP {ip_str}")
+        if first_ip is None:
+            first_ip = ip_str
 
+    assert first_ip is not None
+    return canon, first_ip
+
+
+def validate_url_target(url: str, allowed_hosts: tuple[str, ...] = ()) -> str:
+    """Validate URL and return canonical URL (compat wrapper)."""
+    canon, _ = resolve_and_validate_target(url, allowed_hosts=allowed_hosts)
     return canon
+
+
+def _pinned_urllib3_request(
+    url: str,
+    *,
+    pinned_ip: str,
+    headers: dict[str, str],
+    connect_timeout: float,
+    read_timeout: float,
+) -> urllib3.BaseHTTPResponse:
+    """Connect directly to validated pinned_ip while preserving original Host header & TLS SNI."""
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    req_path = parsed.path or "/"
+    if parsed.query:
+        req_path = f"{req_path}?{parsed.query}"
+
+    req_headers = dict(headers)
+    req_headers["Host"] = host if port in (80, 443) else f"{host}:{port}"
+
+    timeout = urllib3.Timeout(connect=connect_timeout, read=read_timeout)
+    if parsed.scheme == "https":
+        ctx = ssl.create_default_context()
+        pool = urllib3.HTTPSConnectionPool(
+            host=pinned_ip,
+            port=port,
+            maxsize=1,
+            ssl_context=ctx,
+            assert_hostname=host,
+            server_hostname=host,
+        )
+    else:
+        pool = urllib3.HTTPConnectionPool(host=pinned_ip, port=port, maxsize=1)
+
+    # preload_content=False & retries=False ensure redirect bodies are NEVER buffered!
+    resp = pool.urlopen(
+        "GET",
+        req_path,
+        headers=req_headers,
+        redirect=False,
+        retries=False,
+        preload_content=False,
+        timeout=timeout,
+    )
+    # Attach pool so caller can cleanly close both response and pool.
+    resp._nc_pool = pool  # type: ignore[attr-defined]
+    return resp
 
 
 def safe_fetch_bytes(
@@ -139,41 +204,70 @@ def safe_fetch_bytes(
     total_timeout: float = 25.0,
     max_redirects: int = 3,
     max_bytes: int = 2_097_152,
-    session: requests.Session | None = None,
+    session: Any | None = None,
 ) -> tuple[bytes, str]:
-    """Fetch a URL with SSRF checks on every redirect hop and streamed byte caps."""
-    sess = session or requests.Session()
-    headers = {"User-Agent": user_agent, "Accept": "text/html,application/xml,application/rss+xml,*/*;q=0.8"}
+    """Fetch a URL with IP-pinned SSRF checks on every redirect hop and streamed byte caps."""
+    headers = {
+        "User-Agent": user_agent,
+        "Accept": "text/html,application/xml,application/rss+xml,*/*;q=0.8",
+    }
     current_url = url
     deadline = time.monotonic() + total_timeout
 
     for hop in range(max_redirects + 1):
-        validate_url_target(current_url, allowed_hosts=allowed_hosts)
+        canon_url, pinned_ip = resolve_and_validate_target(current_url, allowed_hosts=allowed_hosts)
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise TimeoutError(f"Fetch exceeded total deadline ({total_timeout}s)")
 
-        resp = sess.get(
-            current_url,
-            headers=headers,
-            timeout=(min(connect_timeout, remaining), min(read_timeout, remaining)),
-            allow_redirects=False,
-            stream=True,
-        )
+        c_to = min(connect_timeout, remaining)
+        r_to = min(read_timeout, remaining)
+
+        if session is not None:
+            # Test double path (FakeSession in unit tests)
+            resp = session.get(
+                canon_url,
+                headers=headers,
+                timeout=(c_to, r_to),
+                allow_redirects=False,
+                stream=True,
+            )
+            status = resp.status_code
+            resp_headers = resp.headers
+            pool = None
+        else:
+            resp = _pinned_urllib3_request(
+                canon_url,
+                pinned_ip=pinned_ip,
+                headers=headers,
+                connect_timeout=c_to,
+                read_timeout=r_to,
+            )
+            status = resp.status
+            resp_headers = resp.headers
+            pool = getattr(resp, "_nc_pool", None)
+
         try:
-            if resp.status_code in (301, 302, 303, 307, 308):
-                location = resp.headers.get("Location")
+            if status in (301, 302, 303, 307, 308):
+                location = resp_headers.get("Location") or resp_headers.get("location")
                 if not location:
-                    raise ValueError(f"Redirect {resp.status_code} missing Location header")
+                    raise ValueError(f"Redirect {status} missing Location header")
                 if hop >= max_redirects:
                     raise ValueError(f"Exceeded max redirects ({max_redirects})")
-                current_url = urljoin(current_url, location)
+                current_url = urljoin(canon_url, location)
                 continue
 
-            resp.raise_for_status()
+            if status >= 400:
+                raise RuntimeError(f"HTTP {status}")
+
             chunks: list[bytes] = []
             total_read = 0
-            for chunk in resp.iter_content(chunk_size=16384):
+            if session is not None:
+                iterator = resp.iter_content(chunk_size=16384)
+            else:
+                iterator = resp.stream(16384, decode_content=True)
+
+            for chunk in iterator:
                 if time.monotonic() > deadline:
                     raise TimeoutError(f"Stream exceeded total deadline ({total_timeout}s)")
                 if not chunk:
@@ -182,9 +276,14 @@ def safe_fetch_bytes(
                 if total_read > max_bytes:
                     raise FetchTooLargeError(f"Response exceeded {max_bytes} byte cap")
                 chunks.append(chunk)
-            return b"".join(chunks), current_url
+            return b"".join(chunks), canon_url
         finally:
-            resp.close()
+            if hasattr(resp, "release_conn"):
+                resp.release_conn()
+            if hasattr(resp, "close"):
+                resp.close()
+            if pool is not None:
+                pool.close()
 
     raise ValueError("Redirect loop exhausted")
 
@@ -197,19 +296,19 @@ def strip_html_text(raw_html: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
-def _entry_timestamp(entry: Any, fallback_ts: int) -> int | None:
-    """Return UTC Unix timestamp for an RSS entry, or None if missing/invalid."""
+def _entry_timestamp(entry: Any, now_ts: int) -> int | None:
+    """Return UTC Unix timestamp for an RSS entry, rejecting undated or >6h future entries."""
     for field_name in ("published_parsed", "updated_parsed"):
         parsed = entry.get(field_name)
         if parsed is not None:
             try:
                 ts = int(calendar.timegm(parsed))
-                # Reject bogus future timestamps (> 6h ahead) by clamping to now.
-                if ts > fallback_ts + 21600:
-                    return fallback_ts
-                return ts
             except (TypeError, ValueError, OverflowError):
                 continue
+            # Reject bogus far-future timestamps (> 6h ahead) rather than clamping to now.
+            if ts > now_ts + 21600:
+                return None
+            return ts
     return None
 
 
@@ -221,7 +320,7 @@ def fetch_feed_candidates(
     is_seen_fn: Any,
     extraction_cfg: dict[str, Any],
     id_start: int = 1,
-    session: requests.Session | None = None,
+    session: Any | None = None,
 ) -> tuple[list[CandidateArticle], dict[str, Any]]:
     """Fetch and normalize unseen recent entries from one RSS/Atom feed."""
     feed_name = str(feed_cfg["name"])
@@ -259,11 +358,17 @@ def fetch_feed_candidates(
         metric["error"] = f"{type(exc).__name__}: fetch failed"
         return [], metric
 
-    parsed = feedparser.parse(raw_bytes)
+    try:
+        # Always pass BytesIO so feedparser can NEVER interpret raw_bytes as a local filename (F03).
+        parsed = feedparser.parse(io.BytesIO(raw_bytes))
+    except Exception as exc:
+        metric["error"] = f"{type(exc).__name__}: parse failed"
+        return [], metric
+
     candidates: list[CandidateArticle] = []
     next_id = id_start
 
-    for entry in parsed.entries:
+    for entry in getattr(parsed, "entries", []):
         if len(candidates) >= max_per_run:
             break
         raw_link = str(entry.get("link") or "").strip()
@@ -271,9 +376,20 @@ def fetch_feed_candidates(
         if not raw_link or not raw_title:
             continue
 
+        # Enforce host allowlist + URL hygiene on EVERY candidate link upfront (F04, F08).
         try:
             canon_url = canonicalize_url(raw_link)
-        except SSRFError:
+            host = (urlparse(canon_url).hostname or "").lower()
+            if allowed_hosts:
+                if host not in {h.lower().rstrip(".") for h in allowed_hosts}:
+                    raise SSRFError(f"Article host {host!r} not in allowed_hosts")
+            try:
+                ipaddress.ip_address(host)
+                if not is_public_ip(host):
+                    raise SSRFError(f"Blocked non-public IP literal: {host}")
+            except ValueError:
+                pass
+        except (SSRFError, ValueError):
             metric["failed"] += 1
             continue
 
@@ -282,12 +398,10 @@ def fetch_feed_candidates(
             continue
 
         pub_ts = _entry_timestamp(entry, now_ts)
-        if pub_ts is not None and pub_ts < age_cutoff:
+        if pub_ts is None or pub_ts < age_cutoff:
             metric["skipped_old"] += 1
             continue
-        effective_ts = pub_ts if pub_ts is not None else now_ts
 
-        # Extract native RSS body/summary text.
         body_parts: list[str] = []
         if entry.get("content"):
             for item in entry["content"]:
@@ -306,7 +420,7 @@ def fetch_feed_candidates(
                 raw_title=raw_title[:220],
                 rss_teaser=teaser,
                 rss_body_text=rss_body,
-                published_ts=effective_ts,
+                published_ts=pub_ts,
                 allowed_hosts=allowed_hosts,
             )
         )
@@ -320,12 +434,18 @@ def extract_article_text(
     candidate: CandidateArticle,
     *,
     extraction_cfg: dict[str, Any],
-    session: requests.Session | None = None,
+    session: Any | None = None,
 ) -> str | None:
-    """2-tier extraction (RSS full text -> trafilatura), rejecting thin texts."""
+    """2-tier extraction (RSS full text -> trafilatura), enforcing URL target safety on BOTH paths."""
     rss_threshold = int(extraction_cfg.get("rss_fulltext_threshold", 1500))
     min_chars = int(extraction_cfg.get("min_article_chars", 600))
     max_chars = int(extraction_cfg.get("max_article_chars", 6000))
+
+    # Enforce host allowlist + public IP target validation BEFORE accepting either path (F04).
+    try:
+        validate_url_target(candidate.canonical_url, allowed_hosts=candidate.allowed_hosts)
+    except (SSRFError, ValueError):
+        return None
 
     if len(candidate.rss_body_text) >= rss_threshold:
         return candidate.rss_body_text[:max_chars]
@@ -351,6 +471,9 @@ def extract_article_text(
             include_tables=False,
             favor_precision=True,
         )
+    except SSRFError:
+        # Never fall back to RSS text if redirect/target failed SSRF checks!
+        return None
     except Exception:
         extracted = None
 

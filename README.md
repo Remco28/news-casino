@@ -13,12 +13,12 @@ See [SPEC.md](./SPEC.md) for the full architecture, data contracts, security bou
 ## Quick Start (WSL + Windows Simulator)
 
 ```bash
-# 1. Run backend tests & seed synthetic fixtures + local site_build/
+# 1. Run backend tests & seed synthetic fixtures + isolated local site_preview/
 .venv/bin/pytest -v
 .venv/bin/python -m pipeline.fetch_and_build seed-fixtures
 
-# 2. Preview the companion web reader locally
-python3 -m http.server -d site_build 8080
+# 2. Preview the companion web reader locally (never touches production pipeline/state/ or site_build/)
+python3 -m http.server -d site_preview 8080
 # Open http://localhost:8080
 
 # 3. Compile the Playdate .pdx bundle (and stage/launch Windows Simulator with --sim)

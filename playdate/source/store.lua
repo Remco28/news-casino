@@ -9,21 +9,30 @@ Store = {}
 Store.STORIES_FILE = "stories"
 Store.META_FILE = "meta"
 Store.DISMISSED_LOG = "dismissed.log"
+Store.DISMISSED_TMP = "dismissed.tmp"
 Store.DEMO_ASSET = "demo_stories.json"
 Store.WEB_BASE_URL = "https://remco28.github.io/news-casino/"
 
 Store.edition = nil          -- { schema_version, generated_at, edition_at, stories = [...] }
+Store.isDemo = false         -- true when viewing in-memory Demo Wire (never overwrites live cache)
 Store.meta = {
     last_sync = 0,
     shoe_mode = "daily",     -- "daily" | "back"
 }
-Store.dismissed = {}         -- { [id] = true }
+Store.dismissed = {}         -- { [id] = true } persisted live dismissals
+Store.demoDismissed = {}     -- { [id] = true } ephemeral in-memory demo dismissals
+Store.dismissedLogHasUndos = false
 Store.lastDismissedId = nil
 Store.pendingEdition = nil   -- staged by sync.lua, applied safely when returning to Lobby
+Store.pendingFetchedAt = nil
 
 Store.dailyPool = {}
 Store.backPool = {}
 Store.latestEditionDate = nil
+
+local function activeDismissedMap()
+    return Store.isDemo and Store.demoDismissed or Store.dismissed
+end
 
 function Store.unixNow()
     local sec = playdate.getSecondsSinceEpoch()
@@ -32,7 +41,19 @@ end
 
 local function loadDismissedLog()
     Store.dismissed = {}
+    Store.dismissedLogHasUndos = false
     local f = playdate.file.open(Store.DISMISSED_LOG, playdate.file.kFileRead)
+    if not f then
+        -- Crash recovery: if compaction was interrupted after deleting log, recover from tmp.
+        local tmp = playdate.file.open(Store.DISMISSED_TMP, playdate.file.kFileRead)
+        if tmp then
+            tmp:close()
+            pcall(function()
+                playdate.file.rename(Store.DISMISSED_TMP, Store.DISMISSED_LOG)
+            end)
+            f = playdate.file.open(Store.DISMISSED_LOG, playdate.file.kFileRead)
+        end
+    end
     if not f then
         return
     end
@@ -46,6 +67,7 @@ local function loadDismissedLog()
             local undoId = trimmed:match("^UNDO:(.+)$")
             if undoId then
                 Store.dismissed[undoId] = nil
+                Store.dismissedLogHasUndos = true
             else
                 Store.dismissed[trimmed] = true
             end
@@ -59,17 +81,16 @@ local function appendDismissedLine(text)
     if not f then
         return false
     end
-    f:write(text .. "\n")
+    local payload = text .. "\n"
+    local written = f:write(payload)
     f:close()
-    return true
+    return type(written) == "number" and written == #payload
 end
 
 local function rewriteDismissedLog(serverGeneratedAt)
-    local f = playdate.file.open(Store.DISMISSED_LOG, playdate.file.kFileWrite)
-    if not f then
-        return
-    end
     local pruned = {}
+    local keptList = {}
+    local droppedCount = 0
     for id, isDismissed in pairs(Store.dismissed) do
         if isDismissed then
             local keep = true
@@ -81,12 +102,47 @@ local function rewriteDismissedLog(serverGeneratedAt)
             end
             if keep then
                 pruned[id] = true
-                f:write(id .. "\n")
+                keptList[#keptList + 1] = id
+            else
+                droppedCount = droppedCount + 1
             end
         end
     end
+
+    -- Skip rewriting flash if nothing changed and no UNDO lines need compaction.
+    if droppedCount == 0 and not Store.dismissedLogHasUndos then
+        return
+    end
+
+    local f = playdate.file.open(Store.DISMISSED_TMP, playdate.file.kFileWrite)
+    if not f then
+        return
+    end
+    local writeOk = true
+    for i = 1, #keptList do
+        local payload = keptList[i] .. "\n"
+        local written = f:write(payload)
+        if type(written) ~= "number" or written ~= #payload then
+            writeOk = false
+            break
+        end
+    end
     f:close()
-    Store.dismissed = pruned
+
+    if not writeOk then
+        pcall(function() playdate.file.delete(Store.DISMISSED_TMP) end)
+        return
+    end
+
+    pcall(function() playdate.file.delete(Store.DISMISSED_LOG) end)
+    local renamed = false
+    pcall(function()
+        renamed = playdate.file.rename(Store.DISMISSED_TMP, Store.DISMISSED_LOG)
+    end)
+    if renamed then
+        Store.dismissed = pruned
+        Store.dismissedLogHasUndos = false
+    end
 end
 
 function Store.saveMeta()
@@ -95,28 +151,36 @@ end
 
 function Store.rebuildPools()
     local stories = (Store.edition and Store.edition.stories) or {}
+    -- Demo Wire stories stay in-memory and never expire after 14 days.
+    local nowForExpiry = Store.isDemo and 0 or Store.unixNow()
     Store.dailyPool, Store.backPool, Store.latestEditionDate =
-        Logic.partitionPools(stories, Store.dismissed, Store.unixNow())
+        Logic.partitionPools(stories, activeDismissedMap(), nowForExpiry)
 end
 
 function Store.init()
-    local savedMeta = playdate.datastore.read(Store.META_FILE)
-    if type(savedMeta) == "table" then
+    local okMeta, savedMeta = pcall(playdate.datastore.read, Store.META_FILE)
+    if okMeta and type(savedMeta) == "table" then
         Store.meta.last_sync = tonumber(savedMeta.last_sync) or 0
         if savedMeta.shoe_mode == "daily" or savedMeta.shoe_mode == "back" then
             Store.meta.shoe_mode = savedMeta.shoe_mode
         end
     end
 
-    local savedEdition = playdate.datastore.read(Store.STORIES_FILE)
-    if type(savedEdition) == "table" and type(savedEdition.stories) == "table" then
+    local okEd, savedEdition = pcall(playdate.datastore.read, Store.STORIES_FILE)
+    if okEd and type(savedEdition) == "table" and type(savedEdition.stories) == "table" then
         Store.edition = savedEdition
     else
         Store.edition = nil
     end
 
+    Store.isDemo = false
+    Store.demoDismissed = {}
     loadDismissedLog()
     Store.rebuildPools()
+    if Store.meta.shoe_mode == "back" and #Store.backPool == 0 then
+        Store.meta.shoe_mode = "daily"
+        Store.saveMeta()
+    end
 end
 
 function Store.loadDemoEdition()
@@ -133,16 +197,19 @@ function Store.loadDemoEdition()
     if not ok or type(data) ~= "table" or type(data.stories) ~= "table" or #data.stories == 0 then
         return false
     end
+    -- Keep Demo Wire strictly in memory: never overwrite live stories datastore or last_sync.
     Store.edition = data
-    playdate.datastore.write(data, Store.STORIES_FILE, false)
-    Store.meta.last_sync = Store.unixNow()
-    Store.saveMeta()
+    Store.isDemo = true
+    Store.demoDismissed = {}
+    Store.lastDismissedId = nil
+    Store.meta.shoe_mode = "daily"
     Store.rebuildPools()
     return true
 end
 
-function Store.stageSyncedEdition(data)
+function Store.stageSyncedEdition(data, fetchedAt)
     Store.pendingEdition = data
+    Store.pendingFetchedAt = fetchedAt or Store.unixNow()
 end
 
 function Store.hasPendingEdition()
@@ -155,21 +222,41 @@ function Store.applyPendingEdition()
         return false
     end
     local data = Store.pendingEdition
+    local fetchedAt = Store.pendingFetchedAt
     Store.pendingEdition = nil
+    Store.pendingFetchedAt = nil
+
+    local prevDate = Store.isDemo and nil or Store.latestEditionDate
+    Store.isDemo = false
+    Store.demoDismissed = {}
+    Store.lastDismissedId = nil
 
     Store.edition = data
     playdate.datastore.write(data, Store.STORIES_FILE, false)
-    Store.meta.last_sync = Store.unixNow()
-    Store.saveMeta()
+    Store.meta.last_sync = fetchedAt or Store.unixNow()
 
     -- Compact dismissed.log strictly against the server's generated_at timestamp.
     rewriteDismissedLog(tonumber(data.generated_at))
     Store.rebuildPools()
+
+    -- Automatically return to Daily Shoe when a new edition date arrives or Back Issues is empty.
+    if Store.latestEditionDate ~= prevDate or (Store.meta.shoe_mode == "back" and #Store.backPool == 0) then
+        Store.meta.shoe_mode = "daily"
+    end
+    Store.saveMeta()
     return true
 end
 
-function Store.hasEverSynced()
+function Store.hasEdition()
     return Store.edition ~= nil and type(Store.edition.stories) == "table" and #Store.edition.stories > 0
+end
+
+function Store.hasLiveEdition()
+    return (not Store.isDemo) and Store.hasEdition()
+end
+
+function Store.hasEverSynced()
+    return Store.hasEdition()
 end
 
 function Store.getShoeMode()
@@ -179,12 +266,14 @@ end
 function Store.setShoeMode(mode)
     if mode == "daily" or mode == "back" then
         Store.meta.shoe_mode = mode
-        Store.saveMeta()
+        if not Store.isDemo then
+            Store.saveMeta()
+        end
     end
 end
 
 function Store.getActivePool()
-    if Store.meta.shoe_mode == "back" and #Store.backPool > 0 then
+    if Store.meta.shoe_mode == "back" then
         return Store.backPool
     end
     return Store.dailyPool
@@ -203,7 +292,7 @@ function Store.getTotalUnreadCount()
 end
 
 function Store.getEditionAgeText()
-    if not Store.edition then
+    if not Store.edition or Store.isDemo then
         return nil
     end
     local edAt = tonumber(Store.edition.edition_at) or tonumber(Store.edition.generated_at) or 0
@@ -223,32 +312,53 @@ function Store.getEditionAgeText()
 end
 
 function Store.shouldAutoSync()
-    if not Store.hasEverSynced() then
+    if not Store.hasLiveEdition() then
         return true
     end
     local now = Store.unixNow()
     if not Logic.isClockPlausible(now) then
         return true
     end
-    return (now - (Store.meta.last_sync or 0)) >= Logic.SYNC_COOLDOWN_SEC
+    local diff = now - (Store.meta.last_sync or 0)
+    return diff < 0 or diff >= Logic.SYNC_COOLDOWN_SEC
+end
+
+function Store.isStoryStillValid(story)
+    if type(story) ~= "table" or type(story.id) ~= "string" then
+        return false
+    end
+    local dmap = activeDismissedMap()
+    if dmap[story.id] then
+        return false
+    end
+    if Store.isDemo then
+        return true
+    end
+    return not Logic.isStoryExpired(story, Store.unixNow())
 end
 
 function Store.dismissStory(storyId)
     if type(storyId) ~= "string" or #storyId == 0 then
         return false
     end
-    if Store.dismissed[storyId] then
+    local dmap = activeDismissedMap()
+    if dmap[storyId] then
         return true
     end
-    Store.dismissed[storyId] = true
+    if not Store.isDemo then
+        if not appendDismissedLine(storyId) then
+            return false
+        end
+    end
+    dmap[storyId] = true
     Store.lastDismissedId = storyId
-    appendDismissedLine(storyId)
     Store.rebuildPools()
     return true
 end
 
 function Store.canUndoDismiss()
-    return Store.lastDismissedId ~= nil and Store.dismissed[Store.lastDismissedId] == true
+    local dmap = activeDismissedMap()
+    return Store.lastDismissedId ~= nil and dmap[Store.lastDismissedId] == true
 end
 
 function Store.undoLastDismiss()
@@ -256,9 +366,15 @@ function Store.undoLastDismiss()
         return false
     end
     local id = Store.lastDismissedId
-    Store.dismissed[id] = nil
+    local dmap = activeDismissedMap()
+    if not Store.isDemo then
+        if not appendDismissedLine("UNDO:" .. id) then
+            return false
+        end
+        Store.dismissedLogHasUndos = true
+    end
+    dmap[id] = nil
     Store.lastDismissedId = nil
-    appendDismissedLine("UNDO:" .. id)
     Store.rebuildPools()
     return true
 end
@@ -267,7 +383,7 @@ function Store.pickRandomStoryFromTopic(pool, topic, avoidId)
     local matches = {}
     for i = 1, #pool do
         local s = pool[i]
-        if (topic == nil or s.topic == topic) then
+        if Store.isStoryStillValid(s) and (topic == nil or s.topic == topic) then
             matches[#matches + 1] = s
         end
     end

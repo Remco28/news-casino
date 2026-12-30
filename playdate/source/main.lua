@@ -117,15 +117,24 @@ local function setupSystemMenu()
     local menu = playdate.getSystemMenu()
     menu:addMenuItem("Sync Now", function()
         -- Safe: Sync.request() only flags state; actual HTTPS runs from playdate.update().
-        Sync.request(true)
-        showToast("Sync requested", 1400)
+        if Sync.request(true) then
+            showToast("Sync requested", 1400)
+        elseif Sync.isActive() then
+            showToast("Sync already active", 1400)
+        else
+            showToast(Sync.statusText ~= "" and Sync.statusText or "Sync unavailable", 1400)
+        end
     end)
     menu:addMenuItem("Undo last Done", function()
         if Store.undoLastDismiss() then
             showToast("Story restored", 1600)
-            if scene == "ROULETTE" then Roulette.refreshPool()
-            elseif scene == "CRAPS" then Craps.refreshPool()
-            elseif scene == "SLOTS" then Slots.refreshPool() end
+            if scene == "ROULETTE" and not Roulette.isBusy() then
+                Roulette.refreshPool()
+            elseif scene == "CRAPS" and not Craps.isBusy() then
+                Craps.refreshPool()
+            elseif scene == "SLOTS" and not Slots.isBusy() then
+                Slots.refreshPool()
+            end
         else
             showToast("Nothing to undo", 1400)
         end
@@ -144,17 +153,21 @@ local function updateLobby()
     if Store.hasPendingEdition() then
         Store.applyPendingEdition()
         showToast("New wire synced!", 1600)
+        -- If a deferred decode came from >4h ago (e.g. locked overnight), refresh now.
+        if Sync.state == "IDLE" and Store.shouldAutoSync() then
+            Sync.request(false)
+        end
     end
 
     local dailyCount = Store.getDailyCount()
     local backCount = Store.getBackCount()
 
     -- Toggle between Daily Shoe and Back Issues with Left / Right.
-    if backCount > 0 then
-        if playdate.buttonJustPressed(playdate.kButtonLeft) then
+    if backCount > 0 or Store.getShoeMode() == "back" then
+        if playdate.buttonJustPressed(playdate.kButtonLeft) and Store.getShoeMode() ~= "daily" then
             Store.setShoeMode("daily")
             Audio.uiBlip()
-        elseif playdate.buttonJustPressed(playdate.kButtonRight) then
+        elseif playdate.buttonJustPressed(playdate.kButtonRight) and backCount > 0 and Store.getShoeMode() ~= "back" then
             Store.setShoeMode("back")
             Audio.uiBlip()
         end
@@ -166,11 +179,14 @@ local function updateLobby()
             if Store.getShoeMode() == "daily" and backCount > 0 then
                 Store.setShoeMode("back")
                 Audio.uiBlip()
+            elseif Store.getShoeMode() == "back" and dailyCount > 0 then
+                Store.setShoeMode("daily")
+                Audio.uiBlip()
             else
                 Sync.request(true)
                 Audio.uiBlip()
             end
-        elseif not Store.hasEverSynced() and playdate.buttonJustPressed(playdate.kButtonB) then
+        elseif not Store.hasEdition() and playdate.buttonJustPressed(playdate.kButtonB) then
             if Store.loadDemoEdition() then
                 Audio.winChime()
                 showToast("Demo wire loaded!", 1600)
@@ -205,7 +221,10 @@ local function drawLobby()
     gfx.drawText("*NEWS CASINO*", 12, 5)
     local badge = Sync.statusText
     local stale = Store.getEditionAgeText()
-    if stale and not Sync.isActive() then
+    local isNominalBadge = (badge == nil or badge == "" or badge == "Cached" or badge == "Synced")
+    if Store.isDemo and isNominalBadge and not Sync.isActive() then
+        badge = "Demo"
+    elseif stale and isNominalBadge and not Sync.isActive() then
         badge = stale
     end
     if badge and #badge > 0 then
@@ -235,7 +254,7 @@ local function drawLobby()
     end
 
     -- Empty state screens (spatially matched: [B] left, [A] right)
-    if not Store.hasEverSynced() then
+    if not Store.hasEdition() then
         gfx.drawTextAligned("*NO EDITION YET*", 200, 80, kTextAlignment.center)
         gfx.drawTextInRect(
             "Press [B] to play the bundled Demo Wire, or [A] to sync the live wire over Wi-Fi.",
@@ -258,6 +277,12 @@ local function drawLobby()
             gfx.fillRoundRect(92, 144, 216, 26, 3)
             gfx.setImageDrawMode(gfx.kDrawModeFillWhite)
             gfx.drawTextAligned("*[A] Play Back Issues (" .. backCount .. ")*", 200, 150, kTextAlignment.center)
+            gfx.setImageDrawMode(gfx.kDrawModeCopy)
+        elseif mode == "back" and dailyCount > 0 then
+            gfx.drawTextAligned("Back issues are complete.", 200, 110, kTextAlignment.center)
+            gfx.fillRoundRect(92, 144, 216, 26, 3)
+            gfx.setImageDrawMode(gfx.kDrawModeFillWhite)
+            gfx.drawTextAligned("*[A] Play Daily Shoe (" .. dailyCount .. ")*", 200, 150, kTextAlignment.center)
             gfx.setImageDrawMode(gfx.kDrawModeCopy)
         else
             gfx.drawTextAligned("You're all caught up. See you tomorrow.", 200, 110, kTextAlignment.center)
@@ -360,26 +385,52 @@ end
 
 -- Lifecycle hooks (lock button fires deviceWillLock; low battery fires deviceWillSleep).
 function playdate.deviceWillLock()
-    Sync.abort("Paused")
+    Sync.onLock()
     if scene == "CRAPS" then
         Craps.onLock()
     end
-    Store.saveMeta()
+    if not Store.isDemo then
+        Store.saveMeta()
+    end
 end
 
 function playdate.deviceDidUnlock()
     lastFrameMs = playdate.getCurrentTimeMilliseconds()
-    if scene == "CRAPS" then
-        Craps.onUnlock()
+    Store.rebuildPools()
+
+    if scene == "ROULETTE" then
+        if not Roulette.isBusy() then
+            Roulette.refreshPool()
+            if #Store.getActivePool() == 0 then enterLobby() end
+        end
+    elseif scene == "CRAPS" then
+        if not Craps.isBusy() then
+            Craps.refreshPool()
+            if #Store.getActivePool() == 0 then
+                enterLobby()
+            else
+                Craps.onUnlock()
+            end
+        end
+    elseif scene == "SLOTS" then
+        if not Slots.isBusy() then
+            Slots.refreshPool()
+            if #Store.getActivePool() == 0 then enterLobby() end
+        end
     end
+
+    -- Check 4-hour cooldown after unlock so multi-day lock/unlock syncs fresh editions.
+    Sync.request(false)
 end
 
 function playdate.deviceWillSleep()
-    Sync.abort("Paused")
+    Sync.onLock()
     if scene == "CRAPS" then
         Craps.onLock()
     end
-    Store.saveMeta()
+    if not Store.isDemo then
+        Store.saveMeta()
+    end
 end
 
 function playdate.gameWillTerminate()
@@ -388,5 +439,7 @@ function playdate.gameWillTerminate()
         Craps.exit()
     end
     QRCode.close()
-    Store.saveMeta()
+    if not Store.isDemo then
+        Store.saveMeta()
+    end
 end

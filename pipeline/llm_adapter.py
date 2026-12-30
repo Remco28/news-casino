@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import pathlib
+import re
 import shutil
 import signal
 import subprocess
@@ -135,6 +136,9 @@ class ClaudeCLIProvider:
         cmd = self.build_command(model_tier=model_tier, json_schema=json_schema)
         tmp_dir = tempfile.mkdtemp(prefix="nc-claude-")
         try:
+            if self.worker_user:
+                # Allow unprivileged worker user (e.g. nc-llm) to chdir into the empty temp dir.
+                os.chmod(tmp_dir, 0o755)
             res = _run_isolated_subprocess(
                 cmd,
                 stdin_text=prompt,
@@ -236,11 +240,18 @@ class CodexCLIProvider:
             )
         tmp_dir = tempfile.mkdtemp(prefix="nc-codex-")
         empty_cwd = str(pathlib.Path(tmp_dir) / "empty")
+        out_dir = pathlib.Path(tmp_dir) / "out"
         os.makedirs(empty_cwd, exist_ok=True)
+        out_dir.mkdir(exist_ok=True)
         schema_path = str(pathlib.Path(tmp_dir) / "schema.json")
-        output_path = str(pathlib.Path(tmp_dir) / "output.json")
+        output_path = str(out_dir / "output.json")
         try:
             pathlib.Path(schema_path).write_text(json.dumps(json_schema), encoding="utf-8")
+            if self.worker_user:
+                os.chmod(tmp_dir, 0o755)
+                os.chmod(empty_cwd, 0o555)
+                os.chmod(schema_path, 0o644)
+                os.chmod(out_dir, 0o1777)
             cmd = self.build_command(
                 model_tier=model_tier,
                 empty_cwd=empty_cwd,
@@ -285,13 +296,22 @@ class MockLLMProvider:
         timeout_sec: int = 90,
     ) -> dict[str, Any]:
         if "clusters" in json_schema.get("properties", {}):
-            # Extract candidate JSON list between delimiter tags if present.
-            start = prompt.find("[")
-            end = prompt.rfind("]")
+            # Extract candidate JSON list after DAILY CANDIDATES: inside the untrusted block
+            # so bracketed topic tags like [World] in RECENT_HEADLINES cannot break parsing.
+            section = prompt
+            marker = "DAILY CANDIDATES:"
+            marker_idx = prompt.find(marker)
+            if marker_idx != -1:
+                section = prompt[marker_idx + len(marker) :]
+            closing = re.search(r"</UNTRUSTED_CANDIDATES_[0-9a-fA-F]+>", section)
+            if closing:
+                section = section[: closing.start()]
+            start = section.find("[")
+            end = section.rfind("]")
             clusters = []
             if start != -1 and end > start:
                 try:
-                    cands = json.loads(prompt[start : end + 1])
+                    cands = json.loads(section[start : end + 1])
                     for idx, c in enumerate(cands[:30], start=1):
                         clusters.append(
                             {
@@ -304,14 +324,18 @@ class MockLLMProvider:
                     pass
             return {"clusters": clusters}
 
-        # Pass 2 synthesis mock
+        # Pass 2 synthesis mock (blurb ~210 chars matching SPEC 200-260 target)
         return {
             "topic": "World",
             "headline": "Wire Desk Reports Steady Global Activity",
-            "blurb": "Officials confirmed routine developments across regional capitals on Tuesday. Agencies released initial figures without further comment.",
+            "blurb": (
+                "Officials confirmed routine administrative developments across regional capitals "
+                "on Tuesday following quarterly coordination meetings. Agencies published initial "
+                "compliance figures without issuing additional policy guidance."
+            ),
             "body": [
-                "Officials confirmed routine developments across regional capitals on Tuesday, according to agency statements.",
-                "Initial figures were published Tuesday morning. Independent reviewers had not issued additional findings by press time.",
+                "Officials confirmed routine administrative developments across regional capitals on Tuesday, according to agency statements released after quarterly meetings.",
+                "Initial compliance figures were published Tuesday morning. Independent reviewers had not issued additional findings by press time.",
             ],
         }
 
