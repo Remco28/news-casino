@@ -29,28 +29,36 @@ echo "Built $PDX_OUT successfully."
 
 # Optional: stage to Windows & launch Windows PlaydateSimulator.exe when --sim is passed
 if [[ "${1:-}" == "--sim" ]]; then
-  WIN_STAGE="/mnt/c/PlaydateDev/NewsCasino.pdx"
-  mkdir -p "/mnt/c/PlaydateDev"
+  if [[ -d "/mnt/c/Users/$USER/windev" ]]; then
+    WIN_STAGE_DIR="/mnt/c/Users/$USER/windev/PlaydateDev"
+  else
+    WIN_STAGE_DIR="/mnt/c/PlaydateDev"
+  fi
+  WIN_STAGE="$WIN_STAGE_DIR/NewsCasino.pdx"
+  mkdir -p "$WIN_STAGE_DIR"
   rm -rf "$WIN_STAGE"
   cp -r "$PDX_OUT" "$WIN_STAGE"
   WIN_PATH="$(wslpath -w "$WIN_STAGE")"
 
-  SIM_EXE=""
-  for candidate in \
-    "/mnt/c/Users/$USER/Documents/PlaydateSDK/bin/PlaydateSimulator.exe" \
-    "/mnt/c/PlaydateSDK/bin/PlaydateSimulator.exe" \
-    "/mnt/c/Program Files/PlaydateSDK/bin/PlaydateSimulator.exe"; do
-    if [[ -x "$candidate" ]]; then
-      SIM_EXE="$candidate"
-      break
-    fi
-  done
+  SIM_EXE="${PLAYDATE_WIN_SIM:-}"
+  if [[ -z "$SIM_EXE" ]]; then
+    for candidate in \
+      "/mnt/c/Users/$USER/windev/PlaydateSDK/bin/PlaydateSimulator.exe" \
+      "/mnt/c/Users/$USER/Documents/PlaydateSDK/bin/PlaydateSimulator.exe" \
+      "/mnt/c/PlaydateSDK/bin/PlaydateSimulator.exe" \
+      "/mnt/c/Program Files/PlaydateSDK/bin/PlaydateSimulator.exe"; do
+      if [[ -x "$candidate" ]]; then
+        SIM_EXE="$candidate"
+        break
+      fi
+    done
+  fi
 
   if [[ -n "$SIM_EXE" ]]; then
     echo "Launching Windows Simulator: $SIM_EXE $WIN_PATH"
     "$SIM_EXE" "$WIN_PATH" >/dev/null 2>&1 &
   else
     echo "Staged bundle to $WIN_PATH, but Windows PlaydateSimulator.exe was not found yet."
-    echo "Install the Windows Playdate SDK (matching version 3.1.2) to launch the Simulator."
+    echo "Set PLAYDATE_WIN_SIM or install the Windows Playdate SDK (matching version 3.1.2)."
   fi
 fi

@@ -170,6 +170,13 @@ local function updateLobby()
                 Sync.request(true)
                 Audio.uiBlip()
             end
+        elseif not Store.hasEverSynced() and playdate.buttonJustPressed(playdate.kButtonB) then
+            if Store.loadDemoEdition() then
+                Audio.winChime()
+                showToast("Demo wire loaded!", 1600)
+            else
+                showToast("No demo bundled", 1500)
+            end
         end
         return
     end
@@ -229,15 +236,18 @@ local function drawLobby()
 
     -- Empty state screens (distinguishing Never Synced vs Table's Closed!)
     if not Store.hasEverSynced() then
-        gfx.drawTextAligned("*NO EDITION YET*", 200, 86, kTextAlignment.center)
+        gfx.drawTextAligned("*NO EDITION YET*", 200, 80, kTextAlignment.center)
         gfx.drawTextInRect(
-            "Connect to Wi-Fi and press [A] to sync the wire, or open the System Menu to load the Demo Wire.",
-            36, 112, 328, 60, nil, nil, kTextAlignment.center
+            "Connect to Wi-Fi to sync the live wire, or press [B] to play the bundled Demo Wire.",
+            32, 106, 336, 48, nil, nil, kTextAlignment.center
         )
-        gfx.fillRoundRect(126, 174, 148, 26, 3)
+        gfx.fillRoundRect(34, 166, 156, 28, 3)
         gfx.setImageDrawMode(gfx.kDrawModeFillWhite)
-        gfx.drawTextAligned("*[A] Sync Now*", 200, 180, kTextAlignment.center)
+        gfx.drawTextAligned("*[A] Sync Now*", 112, 173, kTextAlignment.center)
         gfx.setImageDrawMode(gfx.kDrawModeCopy)
+
+        gfx.drawRoundRect(210, 166, 156, 28, 3)
+        gfx.drawTextAligned("*[B] Load Demo*", 288, 173, kTextAlignment.center)
         return
     end
 
