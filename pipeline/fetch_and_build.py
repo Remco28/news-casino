@@ -1064,6 +1064,42 @@ def cmd_seed_fixtures(cfg: dict[str, Any], *, also_populate_db: bool = True) -> 
     return {"fixtures_bytes": written, "export": export_info}
 
 
+def cmd_check_feeds(cfg: dict[str, Any], feeds_cfg: dict[str, Any]) -> dict[str, Any]:
+    """Feasibility probe: test RSS fetch + 1-article trafilatura extraction for every feed."""
+    now_ts = int(time.time())
+    extraction_cfg = cfg.get("extraction", {})
+    max_age_hours = int(cfg["settings"].get("article_max_age_hours", 72))
+    results: list[dict[str, Any]] = []
+
+    for feed in feeds_cfg.get("feeds", []):
+        cands, metric = fetch_feed_candidates(
+            feed,
+            now_ts=now_ts,
+            max_age_hours=max_age_hours,
+            is_seen_fn=lambda _u: False,
+            extraction_cfg=extraction_cfg,
+        )
+        sample_chars = 0
+        sample_ok = False
+        if cands:
+            text = extract_article_text(cands[0], extraction_cfg=extraction_cfg)
+            if text:
+                sample_chars = len(text)
+                sample_ok = True
+        results.append(
+            {
+                "name": feed["name"],
+                "topic": feed["topic"],
+                "rss_error": metric["error"],
+                "fresh_candidates": len(cands),
+                "skipped_old": metric["skipped_old"],
+                "sample_extracted": sample_ok,
+                "sample_chars": sample_chars,
+            }
+        )
+    return {"checked_at": now_ts, "feeds": results}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="News Casino backend pipeline")
     parser.add_argument("--config", default=str(REPO_ROOT / "pipeline" / "config.yaml"))
@@ -1086,6 +1122,7 @@ def main(argv: list[str] | None = None) -> int:
     fix_p.add_argument("--fixtures-only", action="store_true")
 
     sub.add_parser("status", help="Print archive summary")
+    sub.add_parser("check-feeds", help="Test RSS parsing & article extraction feasibility for all feeds")
 
     args = parser.parse_args(argv)
     cfg = load_yaml(pathlib.Path(args.config))
@@ -1139,6 +1176,11 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps({"active_stories": len(active), "last_edition": last_ed}, indent=2))
         finally:
             conn.close()
+        return 0
+
+    if args.command == "check-feeds":
+        report = cmd_check_feeds(cfg, feeds_cfg)
+        print(json.dumps(report, indent=2))
         return 0
 
     return 1
