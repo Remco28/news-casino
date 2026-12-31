@@ -34,8 +34,10 @@ In the Playdate Simulator (or on hardware), open the System Menu → **Load Demo
 # Initialize a fresh SQLite archive explicitly (fail-closed safety)
 .venv/bin/python -m pipeline.fetch_and_build init
 
-# Run a daily generation + export (or use --max-stories 5 for a small smoke test)
+# Run a daily generation + export (requires llm.worker_user in config.yaml by default;
+# pass --allow-unisolated-worker ONLY for local WSL dev smoke tests)
 .venv/bin/python -m pipeline.fetch_and_build generate
+.venv/bin/python -m pipeline.fetch_and_build generate --max-stories 5 --allow-unisolated-worker
 
 # Publish exported site_build/ to single-commit orphan gh-pages
 .venv/bin/python -m pipeline.fetch_and_build publish

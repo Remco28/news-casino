@@ -267,9 +267,23 @@ def safe_fetch_bytes(
             else:
                 iterator = resp.stream(16384, decode_content=True)
 
+            def _tighten_socket_timeout(rem: float) -> None:
+                sock_timeout = max(0.5, min(read_timeout, rem))
+                try:
+                    fp = getattr(resp, "_fp", None)
+                    raw_fp = getattr(fp, "fp", None) or getattr(fp, "raw", None)
+                    sock = getattr(raw_fp, "_sock", None)
+                    if sock is not None and hasattr(sock, "settimeout"):
+                        sock.settimeout(sock_timeout)
+                except Exception:
+                    pass
+
+            _tighten_socket_timeout(deadline - time.monotonic())
             for chunk in iterator:
-                if time.monotonic() > deadline:
+                rem = deadline - time.monotonic()
+                if rem <= 0:
                     raise TimeoutError(f"Stream exceeded total deadline ({total_timeout}s)")
+                _tighten_socket_timeout(rem)
                 if not chunk:
                     continue
                 total_read += len(chunk)
@@ -365,10 +379,16 @@ def fetch_feed_candidates(
         metric["error"] = f"{type(exc).__name__}: parse failed"
         return [], metric
 
+    entries = getattr(parsed, "entries", None) or []
+    if getattr(parsed, "bozo", False) and not entries:
+        bozo_exc = getattr(parsed, "bozo_exception", None)
+        metric["error"] = f"Malformed feed: {type(bozo_exc).__name__ if bozo_exc else 'bozo'}"
+        return [], metric
+
     candidates: list[CandidateArticle] = []
     next_id = id_start
 
-    for entry in getattr(parsed, "entries", []):
+    for entry in entries:
         if len(candidates) >= max_per_run:
             break
         raw_link = str(entry.get("link") or "").strip()

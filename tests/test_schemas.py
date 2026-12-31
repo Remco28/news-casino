@@ -12,14 +12,16 @@ from pipeline.schemas import (
 
 
 def test_currency_fractions_and_punctuation_preserved_in_ascii():
-    raw = "UK pledges £5bn, €12m, ₹500 and rates rose 1¼% to 3½% — ‘bold’ plan for Łódź & Malmö…"
+    raw = "UK pledges £5bn, €12m, ₹500 and rates rose 1¼% to 1٫5% and 3½% — ‘bold’ plan for Łódź & Malmö…"
     out = to_plain_ascii(raw)
     assert "GBP 5bn" in out
     assert "EUR 12m" in out
     assert "INR 500" in out
     assert "1 1/4%" in out
+    assert "1.5%" in out
     assert "3 1/2%" in out
     assert "114%" not in out
+    assert "15%" not in out
     assert "Lodz" in out
     assert "Malmo" in out
     assert "'" in out
@@ -143,12 +145,12 @@ def test_validate_story_scans_long_web_headline_and_source_urls():
     assert clean is None
     assert any("secret/PII" in e for e in errors)
 
-    # Secret inside source URL must also be blocked.
+    # Secret inside percent-encoded canonicalized source URL must ALSO be blocked (F01).
     clean_raw = {**raw, "headline": "Regional Power Grid Maintenance Schedule Released"}
     clean2, errors2 = validate_and_sanitize_story(
         clean_raw,
         fallback_topic="Tech",
-        sources=[{"name": "Ars", "url": "https://arstechnica.com/leak?email=frank@example.com"}],
+        sources=[{"name": "Ars", "url": "https://arstechnica.com/leak?email=frank%40example.com"}],
     )
     assert clean2 is None
     assert any("secret/PII" in e for e in errors2)
@@ -169,7 +171,7 @@ def test_validate_story_enforces_min_blurb_body_paragraphs_and_no_urls():
     assert any("blurb shorter than" in e for e in errors)
     assert any("2 to 4 paragraphs" in e for e in errors)
 
-    # Raw URL embedded in body
+    # Raw URL and scheme-less www. URL embedded in body (F33)
     url_raw = {
         "topic": "World",
         "headline": "Council Approves Budget Measure",
@@ -179,7 +181,7 @@ def test_validate_story_enforces_min_blurb_body_paragraphs_and_no_urls():
         ),
         "body": [
             "The regional council approved its annual spending measure on Tuesday by a 9-2 vote.",
-            "Full tables were posted at https://example.com/budget-2026 for public inspection.",
+            "Full tables were posted at www.example.com/budget-2026 for public inspection.",
         ],
     }
     clean2, errors2 = validate_and_sanitize_story(url_raw, fallback_topic="World", sources=base_sources)

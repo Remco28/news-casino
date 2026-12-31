@@ -151,10 +151,10 @@ end
 
 local function updateLobby()
     if Store.hasPendingEdition() then
-        Store.applyPendingEdition()
+        local _, needsFollowupRefresh = Store.applyPendingEdition()
         showToast("New wire synced!", 1600)
-        -- If a deferred decode came from >4h ago (e.g. locked overnight), refresh now.
-        if Sync.state == "IDLE" and Store.shouldAutoSync() then
+        -- Only re-sync immediately when a deferred download aged past cooldown under a plausible clock.
+        if needsFollowupRefresh and Sync.state == "IDLE" then
             Sync.request(false)
         end
     end

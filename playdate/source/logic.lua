@@ -49,10 +49,46 @@ Logic.CRAPS_LEGEND = {
     { topic = "Wildcard", short = "WLD*", rolls = "2, 12" },
 }
 
+Logic.TOPIC_SET = {}
+for i = 1, #Logic.TOPICS do
+    Logic.TOPIC_SET[Logic.TOPICS[i]] = true
+end
+
 function Logic.isClockPlausible(unixTs)
     return type(unixTs) == "number"
         and unixTs >= Logic.MIN_VALID_UNIX_TS
         and unixTs <= Logic.MAX_VALID_UNIX_TS
+end
+
+-- Structural validation shared by network downloads, datastore startup, and demo loading (F24).
+function Logic.validateEdition(data)
+    if type(data) ~= "table" then
+        return false, "Invalid JSON"
+    end
+    local ver = tonumber(data.schema_version)
+    if ver ~= 1 then
+        return false, "Update app"
+    end
+    local genAt = tonumber(data.generated_at)
+    if not Logic.isClockPlausible(genAt) then
+        return false, "Bad timestamp"
+    end
+    if type(data.stories) ~= "table" or #data.stories == 0 then
+        return false, "Empty feed"
+    end
+    for i = 1, #data.stories do
+        local s = data.stories[i]
+        if type(s) ~= "table"
+            or type(s.id) ~= "string" or #s.id == 0
+            or type(s.topic) ~= "string" or not Logic.TOPIC_SET[s.topic]
+            or type(s.headline) ~= "string" or #s.headline == 0
+            or type(s.blurb) ~= "string"
+            or type(s.timestamp) ~= "number" or s.timestamp <= 0
+        then
+            return false, "Bad story data"
+        end
+    end
+    return true, nil
 end
 
 function Logic.escapeMarkup(str)
@@ -94,11 +130,17 @@ end
 
 -- Determine the newest edition_date string present in the stories list.
 function Logic.findLatestEditionDate(stories)
+    if type(stories) ~= "table" then
+        return nil
+    end
     local latest = nil
     for i = 1, #stories do
-        local d = stories[i].edition_date
-        if type(d) == "string" and (latest == nil or d > latest) then
-            latest = d
+        local s = stories[i]
+        if type(s) == "table" then
+            local d = s.edition_date
+            if type(d) == "string" and (latest == nil or d > latest) then
+                latest = d
+            end
         end
     end
     return latest
@@ -108,11 +150,14 @@ end
 function Logic.partitionPools(stories, dismissedMap, nowUnix)
     local daily = {}
     local back = {}
+    if type(stories) ~= "table" then
+        return daily, back, nil
+    end
     local latestDate = Logic.findLatestEditionDate(stories)
 
     for i = 1, #stories do
         local s = stories[i]
-        if s and type(s.id) == "string" and not dismissedMap[s.id] and not Logic.isStoryExpired(s, nowUnix) then
+        if type(s) == "table" and type(s.id) == "string" and not dismissedMap[s.id] and not Logic.isStoryExpired(s, nowUnix) then
             if latestDate == nil or s.edition_date == latestDate then
                 daily[#daily + 1] = s
             else

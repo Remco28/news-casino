@@ -100,6 +100,9 @@ def run_pass1(
     max_clusters: int,
     timeout_sec: int,
     allow_retry: bool = True,
+    deadline: float | None = None,
+    max_failures_remaining: int | None = None,
+    call_metrics: dict[str, int] | None = None,
 ) -> tuple[list[dict[str, Any]], str | None]:
     """Triage and cluster candidates via Pass 1 LLM, with retry + deterministic fallback."""
     if not candidates:
@@ -131,14 +134,24 @@ def run_pass1(
     valid_ids = {c.candidate_id for c in candidates}
     attempts = 2 if allow_retry else 1
     last_err: str | None = None
+    provider_failures = 0
 
     for attempt in range(attempts):
+        if max_failures_remaining is not None and provider_failures >= max_failures_remaining:
+            break
+        effective_timeout = timeout_sec
+        if deadline is not None:
+            remaining = int(deadline - time.monotonic())
+            if remaining < 15:
+                last_err = "Global run deadline reached"
+                break
+            effective_timeout = min(timeout_sec, remaining)
         try:
             raw = provider.call_json(
                 prompt,
                 model_tier="fast",
                 json_schema=PASS1_JSON_SCHEMA,
-                timeout_sec=timeout_sec,
+                timeout_sec=effective_timeout,
             )
             raw_clusters = raw.get("clusters")
             if not isinstance(raw_clusters, list):
@@ -167,14 +180,22 @@ def run_pass1(
                         "rank": len(clean_clusters) + 1,
                     }
                 )
+            if call_metrics is not None:
+                call_metrics["provider_failures"] = provider_failures
             return clean_clusters, None
         except LLMAuthError:
+            provider_failures += 1
+            if call_metrics is not None:
+                call_metrics["provider_failures"] = provider_failures
             raise
         except Exception as exc:
+            provider_failures += 1
             last_err = str(exc)
             if attempt + 1 < attempts:
                 continue
 
+    if call_metrics is not None:
+        call_metrics["provider_failures"] = provider_failures
     return _deterministic_fallback_clusters(candidates, max_clusters), f"Pass 1 fallback used: {last_err}"
 
 
@@ -305,18 +326,51 @@ def export_status_only(
     *,
     now_ts: int | None = None,
 ) -> bool:
-    """Update status.json on total outage while preserving prior good playdate.json/web.json.
+    """Update status.json on total outage while preserving ONLY the last *published* bundle (R4).
 
-    Returns True if an existing valid edition bundle is present in output_dir and ready to publish.
+    Returns True iff a verified last-published bundle is ready in output_dir for status-only push.
     """
     now = int(now_ts if now_ts is not None else time.time())
     settings = cfg["settings"]
+    state_dir = REPO_ROOT / settings.get("state_dir", "pipeline/state")
     out_dir = REPO_ROOT / settings.get("output_dir", "site_build")
     out_dir.mkdir(parents=True, exist_ok=True)
+
+    last_pub = db.get_last_published_edition(conn)
 
     pd_path = out_dir / "playdate.json"
     web_path = out_dir / "web.json"
     meta_path = out_dir / "edition_meta.json"
+    snapshot_dir = state_dir / "published_snapshot"
+
+    # If output_dir holds an unpushed pending export, restore the last published snapshot
+    # so an outage run can NEVER publish an unpushed pending edition!
+    verified_pub_bundle = False
+    if last_pub is not None:
+        def _bundle_matches_published(directory: pathlib.Path) -> bool:
+            m_path = directory / "edition_meta.json"
+            p_path = directory / "playdate.json"
+            w_path = directory / "web.json"
+            if not (m_path.exists() and p_path.exists() and w_path.exists()):
+                return False
+            try:
+                m = json.loads(m_path.read_text(encoding="utf-8"))
+                return (
+                    int(m.get("rev", -1)) == int(last_pub["rev"])
+                    and _sha256_bytes(p_path.read_bytes()) == last_pub["playdate_sha256"]
+                    and _sha256_bytes(w_path.read_bytes()) == m.get("web_sha256")
+                )
+            except Exception:
+                return False
+
+        if _bundle_matches_published(out_dir):
+            verified_pub_bundle = True
+        elif _bundle_matches_published(snapshot_dir):
+            for fname in ("playdate.json", "web.json", "index.html", ".nojekyll", "edition_meta.json"):
+                src = snapshot_dir / fname
+                if src.exists():
+                    atomic_write_text(out_dir / fname, src.read_text(encoding="utf-8"))
+            verified_pub_bundle = _bundle_matches_published(out_dir)
 
     edition_at = db.get_last_edition_at(conn)
     active = db.get_active_stories(conn, now_ts=now)
@@ -344,11 +398,12 @@ def export_status_only(
     status_sha = _sha256_bytes(status_json.encode("utf-8"))
     atomic_write_text(out_dir / "status.json", status_json)
 
-    if pd_path.exists() and web_path.exists() and meta_path.exists():
+    if verified_pub_bundle and meta_path.exists():
         try:
             meta = json.loads(meta_path.read_text(encoding="utf-8"))
             if isinstance(meta, dict):
                 meta["status_sha256"] = status_sha
+                meta["status_only"] = True
                 atomic_write_text(
                     meta_path,
                     json.dumps(meta, ensure_ascii=True, indent=2),
@@ -388,24 +443,33 @@ def export_site(
             "Export refused: 0 active stories in archive (pass --force to export an empty edition)."
         )
 
-    # Guard against accidental catastrophic wipe compared to last *published* edition,
-    # accounting for natural 14-day rolling expiry after multi-day outages.
+    # Guard against accidental catastrophic wipe compared to last *published* edition.
+    # Uses exact per-story expiry timestamps when recorded (F16), falling back to linear estimate.
     prev_edition = db.get_last_published_edition(conn)
     if not force_drop_guard and prev_edition and prev_edition["story_count"] >= 10:
-        ref_ts = int(
-            prev_edition.get("edition_at")
-            or prev_edition.get("published_at")
-            or prev_edition["generated_at"]
-        )
-        elapsed_days = max(0.0, (now - ref_ts) / 86400.0)
-        surviving_ratio = max(0.0, 1.0 - (elapsed_days / retention_days))
-        expected_baseline = prev_edition["story_count"] * surviving_ratio
+        exp_json = prev_edition.get("expiry_timestamps_json")
+        if exp_json:
+            try:
+                prev_expiries = json.loads(exp_json)
+                expected_baseline = float(sum(1 for exp in prev_expiries if int(exp) > now))
+            except Exception:
+                expected_baseline = float(prev_edition["story_count"])
+        else:
+            ref_ts = int(
+                prev_edition.get("edition_at")
+                or prev_edition.get("published_at")
+                or prev_edition["generated_at"]
+            )
+            elapsed_days = max(0.0, (now - ref_ts) / 86400.0)
+            surviving_ratio = max(0.0, 1.0 - (elapsed_days / retention_days))
+            expected_baseline = prev_edition["story_count"] * surviving_ratio
+
         min_allowed = expected_baseline * (1.0 - max_drop_ratio)
         if expected_baseline >= 10.0 and len(active) < min_allowed:
             raise RuntimeError(
                 f"Export refused by drop guard: active story count dropped to {len(active)} "
-                f"(expected baseline {expected_baseline:.1f} from published count "
-                f"{prev_edition['story_count']} after {elapsed_days:.1f}d; floor {min_allowed:.1f})."
+                f"(expected surviving baseline {expected_baseline:.1f} from published count "
+                f"{prev_edition['story_count']}; floor {min_allowed:.1f})."
             )
 
     # Build minified playdate.json projection (strict ASCII, compact keys, size-checked).
@@ -501,6 +565,7 @@ def export_site(
         edition_at=edition_at,
         story_count=len(active),
         playdate_sha256=pd_sha256,
+        expiry_timestamps=[int(s["expires_at"]) for s in active],
     )
     edition_meta = {
         "rev": rev,
@@ -510,6 +575,7 @@ def export_site(
         "playdate_sha256": pd_sha256,
         "web_sha256": web_sha256,
         "status_sha256": status_sha256,
+        "status_only": False,
     }
     atomic_write_text(
         out_dir / "edition_meta.json",
@@ -531,7 +597,7 @@ def cmd_generate(
     provider_override: str | None = None,
     max_stories_override: int | None = None,
     dry_run: bool = False,
-    require_isolated_worker: bool = False,
+    require_isolated_worker: bool = True,
 ) -> dict[str, Any]:
     settings = cfg["settings"]
     llm_cfg = dict(cfg.get("llm", {}))
@@ -541,11 +607,15 @@ def cmd_generate(
 
     if require_isolated_worker and provider.name != "mock" and not llm_cfg.get("worker_user"):
         raise RuntimeError(
-            "Isolated worker required (--require-isolated-worker), but llm.worker_user is unset in config.yaml."
+            "Isolated worker required by default for production generation, but llm.worker_user is unset in config.yaml "
+            "(pass --allow-unisolated-worker only for local dev smoke tests)."
         )
 
     state_dir = REPO_ROOT / settings.get("state_dir", "pipeline/state")
     conn = db.open_existing_db(state_dir)
+    if provider.name == "mock" and not dry_run:
+        # Tag mock-generated archives so cmd_publish() never pushes synthetic stories (F06).
+        db.mark_synthetic_db(conn)
 
     started_at = int(time.time())
     run_edition_date = datetime.fromtimestamp(started_at, tz=timezone.utc).strftime("%Y-%m-%d")
@@ -563,9 +633,16 @@ def cmd_generate(
     feed_metrics: list[dict[str, Any]] = []
     feed_metrics_by_name: dict[str, dict[str, Any]] = {}
 
+    run_status = "ok"
+    run_error: str | None = None
+
     # Stage 1: Fetch RSS feeds safely and deduplicate identical canonical URLs across feeds.
     next_cand_id = 1
     for feed in feeds_cfg.get("feeds", []):
+        if time.monotonic() >= deadline - 15:
+            run_status = "partial"
+            run_error = "Global run deadline reached during feed fetch"
+            break
         cands, metric = fetch_feed_candidates(
             feed,
             now_ts=started_at,
@@ -589,16 +666,15 @@ def cmd_generate(
     cand_by_id = {c.candidate_id: c for c in all_candidates}
     all_feeds_failed = bool(feed_metrics) and all(m.get("error") for m in feed_metrics)
 
-    # Stage 2: Pass 1 triage & clustering.
+    # Stage 2: Pass 1 triage & clustering (shares consecutive-failure budget with Pass 2).
     recent_headlines = db.get_recent_headlines(conn, started_at, days=3)
     pass1_timeout = int(llm_cfg.get(provider.name, {}).get("pass1_timeout_sec", 120))
     pass2_timeout = int(llm_cfg.get(provider.name, {}).get("pass2_timeout_sec", 90))
     allow_retry = bool(llm_cfg.get("allow_single_retry", True))
     max_consec_fail = int(llm_cfg.get("max_consecutive_failures", 3))
 
-    run_status = "ok"
-    run_error: str | None = None
     clusters: list[dict[str, Any]] = []
+    consec_failures = 0
 
     if all_feeds_failed:
         run_status = "error"
@@ -609,6 +685,7 @@ def cmd_generate(
             run_status = "partial"
             run_error = "Global run deadline reached before Pass 1"
         else:
+            p1_metrics: dict[str, int] = {}
             try:
                 # Ask for slight oversupply (target + 6) so extraction failures still reach target.
                 clusters, p1_warn = run_pass1(
@@ -618,10 +695,16 @@ def cmd_generate(
                     max_clusters=min(target_daily + 6, max(1, len(all_candidates))),
                     timeout_sec=min(pass1_timeout, remaining),
                     allow_retry=allow_retry,
+                    deadline=deadline,
+                    max_failures_remaining=max_consec_fail,
+                    call_metrics=p1_metrics,
                 )
                 if p1_warn:
                     run_status = "partial"
                     run_error = p1_warn
+                    consec_failures += int(p1_metrics.get("provider_failures", 1))
+                else:
+                    consec_failures = 0
             except LLMAuthError as exc:
                 run_status = "error"
                 run_error = f"LLM auth failure: {exc}"
@@ -631,7 +714,6 @@ def cmd_generate(
     stories_added = 0
     clusters_attempted = 0
     clusters_failed = 0
-    consec_failures = 0
 
     for cluster in clusters:
         if stories_added >= target_daily:
@@ -649,6 +731,8 @@ def cmd_generate(
         clusters_attempted += 1
         extracted_sources: list[tuple[CandidateArticle, str]] = []
         for cid in cluster["candidate_ids"]:
+            if time.monotonic() >= deadline - 15:
+                break
             cand = cand_by_id.get(cid)
             if not cand:
                 continue
@@ -667,6 +751,12 @@ def cmd_generate(
         if not extracted_sources:
             clusters_failed += 1
             continue
+
+        remaining = int(deadline - time.monotonic())
+        if remaining < 15:
+            run_status = "partial"
+            run_error = "Global run deadline reached"
+            break
 
         call_metrics: dict[str, int] = {}
         try:
@@ -792,25 +882,36 @@ def cmd_publish(cfg: dict[str, Any], *, allow_empty: bool = False) -> dict[str, 
                 "Publish refused: archive is tagged as synthetic fixture data."
             )
 
-        latest_ed = db.get_latest_exported_edition(conn)
-        if not latest_ed:
-            raise RuntimeError("No exported edition recorded in SQLite.")
+        meta_raw = (out_dir / "edition_meta.json").read_bytes()
+        meta = json.loads(meta_raw.decode("utf-8"))
+        status_only = bool(meta.get("status_only", False))
 
-        meta = json.loads((out_dir / "edition_meta.json").read_text(encoding="utf-8"))
-        if int(meta.get("rev", -1)) != int(latest_ed["rev"]):
+        expected_ed = (
+            db.get_last_published_edition(conn)
+            if status_only
+            else db.get_latest_exported_edition(conn)
+        )
+        if not expected_ed:
+            raise RuntimeError("No matching edition recorded in SQLite.")
+
+        if int(meta.get("rev", -1)) != int(expected_ed["rev"]):
             raise RuntimeError(
-                f"Publish refused: edition_meta rev {meta.get('rev')} != SQLite latest rev {latest_ed['rev']}."
+                f"Publish refused: edition_meta rev {meta.get('rev')} != SQLite expected rev {expected_ed['rev']}."
             )
 
+        # Read every published artifact into memory ONCE so staging has zero TOCTOU (F15).
+        index_bytes = (out_dir / "index.html").read_bytes()
         pd_bytes = (out_dir / "playdate.json").read_bytes()
         web_bytes = (out_dir / "web.json").read_bytes()
         status_bytes = (out_dir / "status.json").read_bytes()
+        nojekyll_path = out_dir / ".nojekyll"
+        nojekyll_bytes = nojekyll_path.read_bytes() if nojekyll_path.exists() else b""
 
         pd_sha = _sha256_bytes(pd_bytes)
         web_sha = _sha256_bytes(web_bytes)
         status_sha = _sha256_bytes(status_bytes)
 
-        if pd_sha != latest_ed["playdate_sha256"] or pd_sha != meta.get("playdate_sha256"):
+        if pd_sha != expected_ed["playdate_sha256"] or pd_sha != meta.get("playdate_sha256"):
             raise RuntimeError("Publish refused: playdate.json SHA-256 mismatch against recorded edition.")
         if web_sha != meta.get("web_sha256"):
             raise RuntimeError("Publish refused: web.json SHA-256 mismatch against edition_meta.json.")
@@ -839,10 +940,11 @@ def cmd_publish(cfg: dict[str, Any], *, allow_empty: bool = False) -> dict[str, 
 
         stage_dir = pathlib.Path(tempfile.mkdtemp(prefix="nc-ghpages-"))
         try:
-            for fname in ("index.html", "playdate.json", "web.json", "status.json", ".nojekyll"):
-                src = out_dir / fname
-                if src.exists():
-                    shutil.copyfile(src, stage_dir / fname)
+            (stage_dir / "index.html").write_bytes(index_bytes)
+            (stage_dir / "playdate.json").write_bytes(pd_bytes)
+            (stage_dir / "web.json").write_bytes(web_bytes)
+            (stage_dir / "status.json").write_bytes(status_bytes)
+            (stage_dir / ".nojekyll").write_bytes(nojekyll_bytes)
 
             git_env = {
                 **os.environ,
@@ -852,16 +954,26 @@ def cmd_publish(cfg: dict[str, Any], *, allow_empty: bool = False) -> dict[str, 
                 "GIT_COMMITTER_EMAIL": author_email,
             }
             day_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+            commit_suffix = "status-only" if status_only else f"rev {expected_ed['rev']}"
             for git_cmd in (
                 ["git", "init", "-b", branch],
                 ["git", "add", "."],
-                ["git", "commit", "-m", f"Daily news sync {day_str} (rev {latest_ed['rev']})"],
+                ["git", "commit", "-m", f"Daily news sync {day_str} ({commit_suffix})"],
                 ["git", "push", "--force", remote_url, f"{branch}:{branch}"],
             ):
                 subprocess.run(git_cmd, cwd=str(stage_dir), env=git_env, check=True)
 
-            db.mark_edition_published(conn, int(latest_ed["rev"]), int(time.time()))
-            return {"published_rev": int(latest_ed["rev"]), "branch": branch, "remote": remote_url}
+            if not status_only:
+                db.mark_edition_published(conn, int(expected_ed["rev"]), int(time.time()))
+                # Save a verified snapshot of the published bundle so future outages preserve it (R4).
+                snapshot_dir = state_dir / "published_snapshot"
+                snapshot_dir.mkdir(parents=True, exist_ok=True)
+                atomic_write_text(snapshot_dir / "index.html", index_bytes.decode("utf-8"))
+                atomic_write_text(snapshot_dir / "playdate.json", pd_text)
+                atomic_write_text(snapshot_dir / "web.json", web_text)
+                atomic_write_text(snapshot_dir / ".nojekyll", nojekyll_bytes.decode("utf-8"))
+                atomic_write_text(snapshot_dir / "edition_meta.json", meta_raw.decode("utf-8"))
+            return {"published_rev": int(expected_ed["rev"]), "status_only": status_only, "branch": branch, "remote": remote_url}
         finally:
             shutil.rmtree(stage_dir, ignore_errors=True)
     finally:
@@ -1365,7 +1477,12 @@ def main(argv: list[str] | None = None) -> int:
     gen_p.add_argument(
         "--require-isolated-worker",
         action="store_true",
-        help="Abort unless llm.worker_user is configured (production hardening guard)",
+        help="Require llm.worker_user in config.yaml (now enforced by default)",
+    )
+    gen_p.add_argument(
+        "--allow-unisolated-worker",
+        action="store_true",
+        help="Explicit local-dev escape hatch permitting llm.worker_user: null",
     )
 
     exp_p = sub.add_parser("export", help="Export static JSON and web reader from SQLite")
@@ -1398,7 +1515,7 @@ def main(argv: list[str] | None = None) -> int:
             provider_override=args.provider,
             max_stories_override=args.max_stories,
             dry_run=args.dry_run,
-            require_isolated_worker=args.require_isolated_worker,
+            require_isolated_worker=not args.allow_unisolated_worker,
         )
         print(json.dumps(result, indent=2))
         if result["status"] != "error":

@@ -522,11 +522,12 @@
     }
     // Retry once with cache revalidation in case CDN/browser served a stale web.json.
     try {
-      webData = await fetchWebJson(true);
-      updateHeader();
+      const refreshedData = await fetchWebJson(true);
       if ((window.location.hash || "") !== requestedHash) {
         return;
       }
+      webData = refreshedData;
+      updateHeader();
       if (Object.prototype.hasOwnProperty.call(webData.stories, rawHash)) {
         const refreshed = webData.stories[rawHash];
         if (isStoryExpired(refreshed)) {

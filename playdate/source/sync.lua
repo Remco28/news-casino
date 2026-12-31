@@ -169,32 +169,11 @@ local function drainAvailable(conn)
 end
 
 local function validateFeedPayload(data)
-    if type(data) ~= "table" then
-        return false, "Invalid JSON"
-    end
-    local ver = tonumber(data.schema_version)
-    if ver ~= 1 then
-        return false, "Update app"
+    local ok, reason = Logic.validateEdition(data)
+    if not ok then
+        return false, reason
     end
     local genAt = tonumber(data.generated_at)
-    if not Logic.isClockPlausible(genAt) then
-        return false, "Bad timestamp"
-    end
-    if type(data.stories) ~= "table" or #data.stories == 0 then
-        return false, "Empty feed"
-    end
-    for i = 1, #data.stories do
-        local s = data.stories[i]
-        if type(s) ~= "table"
-            or type(s.id) ~= "string" or #s.id == 0
-            or type(s.topic) ~= "string" or not VALID_TOPICS[s.topic]
-            or type(s.headline) ~= "string" or #s.headline == 0
-            or type(s.blurb) ~= "string"
-            or type(s.timestamp) ~= "number" or s.timestamp <= 0
-        then
-            return false, "Bad story data"
-        end
-    end
     -- Reject older edition rollbacks only against a real live edition (never Demo Wire).
     if Store.hasLiveEdition() and tonumber(Store.edition.generated_at) then
         if genAt < tonumber(Store.edition.generated_at) then

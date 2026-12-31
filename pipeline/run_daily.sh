@@ -15,8 +15,8 @@ fi
 
 cd "$REPO_DIR"
 GEN_ARGS=()
-if [[ "${REQUIRE_ISOLATED_WORKER:-0}" == "1" ]]; then
-  GEN_ARGS+=(--require-isolated-worker)
+if [[ "${REQUIRE_ISOLATED_WORKER:-1}" == "0" ]]; then
+  GEN_ARGS+=(--allow-unisolated-worker)
 fi
 
 gen_rc=0

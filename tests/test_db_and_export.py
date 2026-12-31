@@ -55,6 +55,18 @@ def test_open_existing_db_fails_closed_on_missing_zero_byte_or_empty_schema(tmp_
     with pytest.raises(db.ArchiveNotInitializedError):
         db.open_existing_db(tmp_path)
 
+    # F05: Orphaned foreign-key row fails open_existing_db integrity check!
+    fk_dir = tmp_path / "fk_bad"
+    fk_conn = db.init_db(fk_dir)
+    fk_conn.execute("PRAGMA foreign_keys=OFF")
+    fk_conn.execute(
+        "INSERT INTO story_sources(story_id, source_name, canonical_url) VALUES('missing-id', 'BBC', 'https://www.bbc.com/x')"
+    )
+    fk_conn.commit()
+    fk_conn.close()
+    with pytest.raises(db.ArchiveNotInitializedError, match="foreign_key_check"):
+        db.open_existing_db(fk_dir)
+
 
 def test_story_persistence_expiry_drop_guard_and_outage_recovery(tmp_path: pathlib.Path, monkeypatch):
     state_dir = tmp_path / "state"
@@ -124,6 +136,24 @@ def test_story_persistence_expiry_drop_guard_and_outage_recovery(tmp_path: pathl
     _insert_dummy_stories(conn, 10, recovery_ts, prefix="rec")
     rec_info = export_site(conn, cfg, now_ts=recovery_ts)
     assert rec_info["active_stories"] == 10
+
+    # F16: Uneven outage recovery — 15 older stories + 1 newer story published, then 5d later
+    # the 15 older stories have expired -> exact expiry baseline is 1, so a 10-story recovery succeeds!
+    uneven_dir = tmp_path / "uneven"
+    uconn = db.init_db(uneven_dir)
+    u_now = 1798617600
+    _insert_dummy_stories(uconn, 15, u_now - 10 * 86400, prefix="old15")
+    _insert_dummy_stories(uconn, 1, u_now, prefix="new1")
+    u_cfg = {**cfg, "settings": {**cfg["settings"], "state_dir": "uneven", "output_dir": "uneven_out"}}
+    u_info = export_site(uconn, u_cfg, now_ts=u_now)
+    db.mark_edition_published(uconn, u_info["rev"], u_now)
+    # 5 days later: all 15 old stories expired (15d old); only 1 from prior edition survives.
+    # Add 5 fresh stories -> total 6 active (below linear estimate, but above exact surviving baseline 1!).
+    later_ts = u_now + 5 * 86400
+    _insert_dummy_stories(uconn, 5, later_ts, prefix="rec5")
+    u_rec = export_site(uconn, u_cfg, now_ts=later_ts)
+    assert u_rec["active_stories"] == 6
+    uconn.close()
 
     # F05: Unattended 0-story export is refused without force_drop_guard.
     conn.execute("DELETE FROM stories")
@@ -196,16 +226,17 @@ def test_generate_dedupes_overlapping_feeds_enforces_worker_and_handles_outages(
         "extraction": {},
         "publishing": {"git_remote_url": "git@github.com:Remco28/news-casino.git", "max_story_drop_ratio": 0.5},
     }
-    export_site(conn, cfg, now_ts=now_ts)
+    info1 = export_site(conn, cfg, now_ts=now_ts)
+    db.mark_edition_published(conn, info1["rev"], now_ts)
     (out_dir / "index.html").write_text("<html></html>", encoding="utf-8")
     orig_playdate = (out_dir / "playdate.json").read_text(encoding="utf-8")
     conn.close()
 
-    # F10: --require-isolated-worker aborts when worker_user is unset for non-mock provider.
+    # F10: Production generate requires isolated worker by default when worker_user is unset.
     with pytest.raises(RuntimeError, match="Isolated worker required"):
-        cmd_generate(cfg, {"feeds": []}, require_isolated_worker=True)
+        cmd_generate(cfg, {"feeds": []})
 
-    # F17: All feeds failing records status="error", preserves playdate.json, updates status.json.
+    # F17: All feeds failing records status="error", preserves last *published* playdate.json, updates status.json.
     def fake_fail_feed(feed, **kwargs):
         return [], {"name": feed["name"], "topic": feed["topic"], "fetched": 0, "skipped_seen": 0, "skipped_old": 0, "extracted": 0, "failed": 0, "error": "DNS fail"}
 
@@ -220,6 +251,47 @@ def test_generate_dedupes_overlapping_feeds_enforces_worker_and_handles_outages(
     assert (out_dir / "playdate.json").read_text(encoding="utf-8") == orig_playdate
     status_doc = json.loads((out_dir / "status.json").read_text(encoding="utf-8"))
     assert status_doc["status"] == "error"
+
+    # R4: If an unpushed pending export exists in site_build (without published snapshot),
+    # a subsequent outage must NOT mark that unpushed pending export publishable!
+    r4_conn = db.open_existing_db(state_dir)
+    _insert_dummy_stories(r4_conn, 2, now_ts + 3600, prefix="pending")
+    export_site(r4_conn, cfg, now_ts=now_ts + 3600)
+    r4_conn.close()
+    res_outage_r4 = cmd_generate(
+        cfg,
+        {"feeds": [{"name": "BBC", "topic": "World", "url": "https://feeds.bbci.co.uk/rss.xml"}]},
+        provider_override="mock",
+    )
+    assert res_outage_r4["status"] == "error"
+    assert res_outage_r4["status_only_publishable"] is False
+
+    # F18: Shared breaker counts Pass 1 + Pass 2 provider failures together (max 3 total calls, NOT 5!).
+    class _AlwaysFailProvider:
+        name = "claude_cli"
+        def __init__(self):
+            self.calls = 0
+        def call_json(self, prompt, *, model_tier, json_schema, timeout_sec=90):
+            self.calls += 1
+            raise LLMError("provider down")
+
+    failing_prov = _AlwaysFailProvider()
+    def fake_one_cand(feed, **kwargs):
+        c1 = CandidateArticle("C1", feed["name"], "World", "https://www.bbc.com/news/b1", "One", "t", "", now_ts, ("www.bbc.com",))
+        c2 = CandidateArticle("C2", feed["name"], "Tech", "https://www.bbc.com/news/b2", "Two", "t", "", now_ts, ("www.bbc.com",))
+        return [c1, c2], {"name": feed["name"], "topic": feed["topic"], "fetched": 2, "skipped_seen": 0, "skipped_old": 0, "extracted": 0, "failed": 0, "error": None}
+
+    monkeypatch.setattr("pipeline.fetch_and_build.fetch_feed_candidates", fake_one_cand)
+    monkeypatch.setattr("pipeline.fetch_and_build.extract_article_text", lambda c, **k: "Full extracted body " * 50)
+    monkeypatch.setattr("pipeline.fetch_and_build.build_provider", lambda _: failing_prov)
+    cmd_generate(
+        cfg,
+        {"feeds": [{"name": "BBC World", "topic": "World", "url": "https://feeds.bbci.co.uk/world.xml"}]},
+        require_isolated_worker=False,
+    )
+    assert failing_prov.calls == 3
+    monkeypatch.undo()
+    monkeypatch.setattr("pipeline.fetch_and_build.REPO_ROOT", tmp_path)
 
     # F07: Overlapping feeds with identical canonical URL produce only 1 candidate and 1 story.
     dup_url = "https://www.bbc.com/news/shared-story"
@@ -292,6 +364,7 @@ def test_generate_dedupes_overlapping_feeds_enforces_worker_and_handles_outages(
     res_partial = cmd_generate(
         cfg,
         {"feeds": [{"name": "BBC World", "topic": "World", "url": "https://feeds.bbci.co.uk/world.xml"}]},
+        require_isolated_worker=False,
     )
     assert res_partial["status"] == "partial"
     assert res_partial["stories_added"] == 1

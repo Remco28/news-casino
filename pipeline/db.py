@@ -73,7 +73,8 @@ CREATE TABLE IF NOT EXISTS editions (
     edition_at INTEGER NOT NULL,
     story_count INTEGER NOT NULL,
     playdate_sha256 TEXT NOT NULL,
-    published_at INTEGER
+    published_at INTEGER,
+    expiry_timestamps_json TEXT
 );
 """
 
@@ -86,6 +87,21 @@ def db_path_for(state_dir: pathlib.Path) -> pathlib.Path:
     return state_dir / "news.sqlite3"
 
 
+def _ensure_editions_expiry_column(conn: sqlite3.Connection) -> None:
+    cols = {row["name"] for row in conn.execute("PRAGMA table_info(editions)").fetchall()}
+    if "expiry_timestamps_json" not in cols:
+        conn.execute("ALTER TABLE editions ADD COLUMN expiry_timestamps_json TEXT")
+
+
+def _verify_sqlite_integrity(conn: sqlite3.Connection, label: str) -> None:
+    qc = conn.execute("PRAGMA quick_check").fetchone()
+    if qc is None or str(qc[0]).lower() != "ok":
+        raise ArchiveNotInitializedError(f"{label} failed PRAGMA quick_check: {qc[0] if qc else 'empty'}")
+    fk = conn.execute("PRAGMA foreign_key_check").fetchall()
+    if fk:
+        raise ArchiveNotInitializedError(f"{label} failed PRAGMA foreign_key_check ({len(fk)} violation(s))")
+
+
 def init_db(state_dir: pathlib.Path) -> sqlite3.Connection:
     """Explicitly initialize a new or existing archive database."""
     state_dir.mkdir(parents=True, exist_ok=True)
@@ -93,6 +109,7 @@ def init_db(state_dir: pathlib.Path) -> sqlite3.Connection:
     conn = sqlite3.connect(str(db_path_for(state_dir)))
     conn.row_factory = sqlite3.Row
     conn.executescript(SCHEMA_SQL)
+    _ensure_editions_expiry_column(conn)
     conn.execute(
         "INSERT OR IGNORE INTO meta(key, value) VALUES('initialized_at', ?)",
         (str(int(time.time())),),
@@ -156,6 +173,8 @@ def open_existing_db(state_dir: pathlib.Path) -> sqlite3.Connection:
                 "Restore from backup or run 'init' explicitly."
             )
         conn.execute("PRAGMA foreign_keys=ON")
+        _verify_sqlite_integrity(conn, f"Archive DB at {path}")
+        _ensure_editions_expiry_column(conn)
     except ArchiveNotInitializedError:
         conn.close()
         raise
@@ -177,11 +196,17 @@ def mark_synthetic_db(conn: sqlite3.Connection) -> None:
 
 def is_synthetic_db(conn: sqlite3.Connection) -> bool:
     row = conn.execute("SELECT value FROM meta WHERE key = 'synthetic'").fetchone()
-    return row is not None and str(row["value"]).strip() == "1"
+    if row is not None and str(row["value"]).strip() == "1":
+        return True
+    # Also detect legacy fixture-seeded or mock-generated databases lacking the meta tag.
+    syn_run = conn.execute(
+        "SELECT 1 FROM runs WHERE llm_provider IN ('fixture_seed', 'mock') LIMIT 1"
+    ).fetchone()
+    return syn_run is not None
 
 
 def backup_db(conn: sqlite3.Connection, state_dir: pathlib.Path, keep: int = 7) -> pathlib.Path:
-    """Create a consistent SQLite backup snapshot and rotate old backups."""
+    """Create a verified SQLite backup snapshot and rotate old backups only after integrity passes."""
     backups_dir = state_dir / "backups"
     backups_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
@@ -189,6 +214,15 @@ def backup_db(conn: sqlite3.Connection, state_dir: pathlib.Path, keep: int = 7) 
     dst_conn = sqlite3.connect(str(dest))
     try:
         conn.backup(dst_conn)
+        dst_conn.execute("PRAGMA foreign_keys=ON")
+        _verify_sqlite_integrity(dst_conn, f"Backup snapshot {dest}")
+    except Exception:
+        dst_conn.close()
+        try:
+            dest.unlink()
+        except OSError:
+            pass
+        raise
     finally:
         dst_conn.close()
 
@@ -366,7 +400,7 @@ def get_last_edition_at(conn: sqlite3.Connection) -> int:
 def get_last_published_edition(conn: sqlite3.Connection) -> dict[str, Any] | None:
     """Return the most recent edition that was actually published to gh-pages."""
     row = conn.execute(
-        "SELECT rev, generated_at, edition_at, story_count, playdate_sha256, published_at "
+        "SELECT rev, generated_at, edition_at, story_count, playdate_sha256, published_at, expiry_timestamps_json "
         "FROM editions WHERE published_at IS NOT NULL ORDER BY rev DESC LIMIT 1"
     ).fetchone()
     return dict(row) if row else None
@@ -375,7 +409,7 @@ def get_last_published_edition(conn: sqlite3.Connection) -> dict[str, Any] | Non
 def get_latest_exported_edition(conn: sqlite3.Connection) -> dict[str, Any] | None:
     """Return the most recent exported edition (published or pending publish)."""
     row = conn.execute(
-        "SELECT rev, generated_at, edition_at, story_count, playdate_sha256, published_at "
+        "SELECT rev, generated_at, edition_at, story_count, playdate_sha256, published_at, expiry_timestamps_json "
         "FROM editions ORDER BY rev DESC LIMIT 1"
     ).fetchone()
     return dict(row) if row else None
@@ -388,13 +422,15 @@ def record_edition(
     edition_at: int,
     story_count: int,
     playdate_sha256: str,
+    expiry_timestamps: list[int] | None = None,
 ) -> int:
+    exp_json = json.dumps(expiry_timestamps) if expiry_timestamps is not None else None
     cur = conn.execute(
         """
-        INSERT INTO editions(generated_at, edition_at, story_count, playdate_sha256)
-        VALUES(?, ?, ?, ?)
+        INSERT INTO editions(generated_at, edition_at, story_count, playdate_sha256, expiry_timestamps_json)
+        VALUES(?, ?, ?, ?, ?)
         """,
-        (generated_at, edition_at, story_count, playdate_sha256),
+        (generated_at, edition_at, story_count, playdate_sha256, exp_json),
     )
     conn.commit()
     return int(cur.lastrowid)

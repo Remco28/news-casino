@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 CANONICAL_TOPICS: tuple[str, ...] = (
     "World",
@@ -19,7 +19,7 @@ CANONICAL_TOPICS: tuple[str, ...] = (
 TOPIC_SET: frozenset[str] = frozenset(CANONICAL_TOPICS)
 
 MAX_HEADLINE_LEN = 55
-MIN_BLURB_LEN = 120
+MIN_BLURB_LEN = 140
 MAX_BLURB_LEN = 260
 MAX_SOURCES_LEN = 48
 
@@ -84,6 +84,12 @@ _CHAR_MAP: dict[str, str] = {
     "×": "x",
     "÷": "/",
     "±": "+/-",
+    "٫": ".",
+    "٬": ",",
+    "﹣": "-",
+    "－": "-",
+    "％": "%",
+    "‰": " per mille",
     "©": "(c)",
     "®": "(R)",
     "™": "(TM)",
@@ -115,7 +121,7 @@ _SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"[?&](?:token|api_key|apikey|secret|auth|password|key)=[^&\s]{8,}", re.IGNORECASE),
 )
 
-_URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
+_URL_RE = re.compile(r"(?:https?://\S+|\bwww\.[A-Za-z0-9-]+\.[A-Za-z]{2,}\S*)", re.IGNORECASE)
 _HTML_TAG_RE = re.compile(r"<[a-zA-Z!/][^>]*>")
 
 PASS1_JSON_SCHEMA: dict[str, Any] = {
@@ -149,7 +155,7 @@ PASS2_JSON_SCHEMA: dict[str, Any] = {
     "properties": {
         "topic": {"type": "string", "enum": list(CANONICAL_TOPICS)},
         "headline": {"type": "string", "minLength": 8, "maxLength": 70},
-        "blurb": {"type": "string", "minLength": 120, "maxLength": 340},
+        "blurb": {"type": "string", "minLength": 140, "maxLength": 340},
         "body": {
             "type": "array",
             "items": {"type": "string", "minLength": 20},
@@ -163,13 +169,19 @@ PASS2_JSON_SCHEMA: dict[str, Any] = {
 
 
 def has_unsafe_numeric_unicode(text: str) -> list[str]:
-    """Detect unmapped currency (Sc) or numeric (No) symbols that NFKD/ASCII would corrupt."""
+    """Detect unmapped currency/numeric/number-adjacent punctuation symbols that ASCII conversion could corrupt."""
     bad: list[str] = []
-    for ch in text:
+    n = len(text)
+    for idx, ch in enumerate(text):
         if ord(ch) < 128 or ch in _FRACTION_MAP or ch in _CHAR_MAP:
             continue
         cat = unicodedata.category(ch)
-        if cat in ("Sc", "No"):
+        if cat in ("Sc", "No", "Nd"):
+            bad.append(f"U+{ord(ch):04X}")
+            continue
+        prev_digit = idx > 0 and text[idx - 1].isdigit()
+        next_digit = idx + 1 < n and text[idx + 1].isdigit()
+        if (prev_digit or next_digit) and cat in ("Po", "Sm", "Pd", "Pc"):
             bad.append(f"U+{ord(ch):04X}")
     return bad
 
@@ -239,15 +251,18 @@ def is_safe_http_url(url: str) -> bool:
 
 
 def scan_for_secrets(text: str, extra_forbidden: tuple[str, ...] = ()) -> list[str]:
-    """Return matched secret/PII pattern descriptions if any appear in output."""
+    """Return matched secret/PII pattern descriptions across raw and percent-decoded text."""
     hits: list[str] = []
-    for pat in _SECRET_PATTERNS:
-        if pat.search(text):
-            hits.append(pat.pattern)
-    lowered = text.lower()
-    for literal in extra_forbidden:
-        if literal and literal.lower() in lowered:
-            hits.append("forbidden_literal")
+    decoded = unquote(text)
+    samples = (text,) if decoded == text else (text, decoded)
+    for sample in samples:
+        for pat in _SECRET_PATTERNS:
+            if pat.search(sample) and pat.pattern not in hits:
+                hits.append(pat.pattern)
+        lowered = sample.lower()
+        for literal in extra_forbidden:
+            if literal and literal.lower() in lowered and "forbidden_literal" not in hits:
+                hits.append("forbidden_literal")
     return hits
 
 

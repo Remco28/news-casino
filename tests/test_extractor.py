@@ -221,10 +221,12 @@ def test_fetch_feed_candidates_filters_old_undated_future_malformed_and_offhost(
         "pipeline.extractor.safe_fetch_bytes",
         lambda *a, **k: (str(secret_feed).encode("utf-8"), "https://feeds.bbci.co.uk/news/world/rss.xml"),
     )
-    cands_secret, _ = fetch_feed_candidates(
+    cands_secret, secret_metric = fetch_feed_candidates(
         feed_cfg, now_ts=now_ts, max_age_hours=72, is_seen_fn=lambda _: False, extraction_cfg={}
     )
     assert cands_secret == []
+    # F17: Malformed / bozo feed with 0 entries must record a non-null error!
+    assert secret_metric["error"] is not None
 
 
 def test_extract_article_text_blocks_rss_fallback_on_ssrf(monkeypatch):
