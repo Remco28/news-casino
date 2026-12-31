@@ -48,8 +48,11 @@ local function enterLobby()
 
     scene = "LOBBY"
     if Store.hasPendingEdition() then
-        Store.applyPendingEdition()
+        local _, needsFollowupRefresh = Store.applyPendingEdition()
         showToast("Edition updated!", 1600)
+        if needsFollowupRefresh and Sync.state == "IDLE" then
+            Sync.request(false)
+        end
     else
         Store.rebuildPools()
     end

@@ -262,34 +262,67 @@ def safe_fetch_bytes(
 
             chunks: list[bytes] = []
             total_read = 0
-            if session is not None:
-                iterator = resp.iter_content(chunk_size=16384)
-            else:
-                iterator = resp.stream(16384, decode_content=True)
+
+            def _get_response_sock() -> Any | None:
+                conn_obj = getattr(resp, "_connection", None)
+                sock = getattr(conn_obj, "sock", None)
+                if sock is not None and hasattr(sock, "settimeout"):
+                    return sock
+                fp = getattr(resp, "_fp", None)
+                for candidate in (
+                    getattr(getattr(getattr(fp, "fp", None), "raw", None), "_sock", None),
+                    getattr(getattr(fp, "raw", None), "_sock", None),
+                    getattr(fp, "_sock", None),
+                ):
+                    if candidate is not None and hasattr(candidate, "settimeout"):
+                        return candidate
+                return None
 
             def _tighten_socket_timeout(rem: float) -> None:
-                sock_timeout = max(0.5, min(read_timeout, rem))
-                try:
-                    fp = getattr(resp, "_fp", None)
-                    raw_fp = getattr(fp, "fp", None) or getattr(fp, "raw", None)
-                    sock = getattr(raw_fp, "_sock", None)
-                    if sock is not None and hasattr(sock, "settimeout"):
-                        sock.settimeout(sock_timeout)
-                except Exception:
-                    pass
+                sock = _get_response_sock()
+                if sock is not None:
+                    try:
+                        sock.settimeout(max(0.25, min(read_timeout, rem)))
+                    except Exception:
+                        pass
 
-            _tighten_socket_timeout(deadline - time.monotonic())
-            for chunk in iterator:
-                rem = deadline - time.monotonic()
-                if rem <= 0:
-                    raise TimeoutError(f"Stream exceeded total deadline ({total_timeout}s)")
-                _tighten_socket_timeout(rem)
-                if not chunk:
-                    continue
-                total_read += len(chunk)
-                if total_read > max_bytes:
-                    raise FetchTooLargeError(f"Response exceeded {max_bytes} byte cap")
-                chunks.append(chunk)
+            if session is not None:
+                for chunk in resp.iter_content(chunk_size=16384):
+                    if time.monotonic() > deadline:
+                        raise TimeoutError(f"Stream exceeded total deadline ({total_timeout}s)")
+                    if not chunk:
+                        continue
+                    total_read += len(chunk)
+                    if total_read > max_bytes:
+                        raise FetchTooLargeError(f"Response exceeded {max_bytes} byte cap")
+                    chunks.append(chunk)
+            elif hasattr(resp, "read1"):
+                # Use short single-recv read1() + per-read socket timeout clamping so a slow-drip
+                # server can never hold a read open past total_timeout (F20).
+                while True:
+                    rem = deadline - time.monotonic()
+                    if rem <= 0:
+                        raise TimeoutError(f"Stream exceeded total deadline ({total_timeout}s)")
+                    _tighten_socket_timeout(rem)
+                    chunk = resp.read1(16384, decode_content=True)
+                    if not chunk:
+                        break
+                    total_read += len(chunk)
+                    if total_read > max_bytes:
+                        raise FetchTooLargeError(f"Response exceeded {max_bytes} byte cap")
+                    chunks.append(chunk)
+            else:
+                for chunk in resp.stream(16384, decode_content=True):
+                    rem = deadline - time.monotonic()
+                    if rem <= 0:
+                        raise TimeoutError(f"Stream exceeded total deadline ({total_timeout}s)")
+                    _tighten_socket_timeout(rem)
+                    if not chunk:
+                        continue
+                    total_read += len(chunk)
+                    if total_read > max_bytes:
+                        raise FetchTooLargeError(f"Response exceeded {max_bytes} byte cap")
+                    chunks.append(chunk)
             return b"".join(chunks), canon_url
         finally:
             if hasattr(resp, "release_conn"):

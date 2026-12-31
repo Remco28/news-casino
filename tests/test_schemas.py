@@ -12,16 +12,19 @@ from pipeline.schemas import (
 
 
 def test_currency_fractions_and_punctuation_preserved_in_ascii():
-    raw = "UK pledges £5bn, €12m, ₹500 and rates rose 1¼% to 1٫5% and 3½% — ‘bold’ plan for Łódź & Malmö…"
+    raw = "UK pledges £5bn, €12m, ₹500; dose 5µg (≥ 5%) and rates rose 1¼% to 1٫5% and 3½% — ‘bold’ plan for Łódź & Malmö…"
     out = to_plain_ascii(raw)
     assert "GBP 5bn" in out
     assert "EUR 12m" in out
     assert "INR 500" in out
+    assert "5ug" in out
+    assert ">= 5%" in out
     assert "1 1/4%" in out
     assert "1.5%" in out
     assert "3 1/2%" in out
     assert "114%" not in out
     assert "15%" not in out
+    assert "5g" not in out
     assert "Lodz" in out
     assert "Malmo" in out
     assert "'" in out

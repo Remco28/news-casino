@@ -13,11 +13,17 @@ if [[ ! -x "$PDC" ]]; then
   exit 1
 fi
 
-# Refresh bundled demo wire from fixtures/daily-30.json (or site_build/playdate.json)
-if [[ -f "$REPO_DIR/site_build/playdate.json" ]]; then
-  cp "$REPO_DIR/site_build/playdate.json" "$SRC_DIR/demo_stories.json"
-elif [[ -f "$REPO_DIR/fixtures/daily-30.json" ]]; then
+# Always bundle the validated canonical fixture for Demo Wire (never stale local site_build/)
+if [[ -f "$REPO_DIR/fixtures/daily-30.json" ]]; then
   cp "$REPO_DIR/fixtures/daily-30.json" "$SRC_DIR/demo_stories.json"
+  python3 -c '
+import json, sys
+data = json.load(open(sys.argv[1], encoding="utf-8"))
+valid = {"World", "Politics", "Tech", "Business", "Science", "Local"}
+bad = [s.get("topic") for s in data.get("stories", []) if s.get("topic") not in valid]
+if not data.get("stories") or bad:
+    raise SystemExit(f"Invalid demo_stories.json topics: {bad[:5]}")
+' "$SRC_DIR/demo_stories.json"
 fi
 
 mkdir -p "$BUILD_DIR"

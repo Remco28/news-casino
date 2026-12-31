@@ -34,13 +34,13 @@ In the Playdate Simulator (or on hardware), open the System Menu → **Load Demo
 # Initialize a fresh SQLite archive explicitly (fail-closed safety)
 .venv/bin/python -m pipeline.fetch_and_build init
 
-# Run a daily generation + export (requires llm.worker_user in config.yaml by default;
-# pass --allow-unisolated-worker ONLY for local WSL dev smoke tests)
+# Run a daily generation + export (requires llm.worker_user in config.yaml by default)
 .venv/bin/python -m pipeline.fetch_and_build generate
-.venv/bin/python -m pipeline.fetch_and_build generate --max-stories 5 --allow-unisolated-worker
 
 # Publish exported site_build/ to single-commit orphan gh-pages
 .venv/bin/python -m pipeline.fetch_and_build publish
 ```
+
+For local WSL development smoke tests without an `nc-llm` user, pass `--allow-unisolated-worker` explicitly (e.g. `.venv/bin/python -m pipeline.fetch_and_build generate --max-stories 5 --allow-unisolated-worker`).
 
 System-level `systemd` unit templates (`deploy/news-casino.service` and `deploy/news-casino.timer`) include hardening instructions for isolating LLM execution under a dedicated `nc-llm` Unix user separate from the GitHub deploy key.

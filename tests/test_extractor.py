@@ -229,6 +229,44 @@ def test_fetch_feed_candidates_filters_old_undated_future_malformed_and_offhost(
     assert secret_metric["error"] is not None
 
 
+def test_safe_fetch_enforces_slow_drip_deadline_and_tightens_socket_timeout(monkeypatch):
+    timeouts_seen: list[float] = []
+
+    class _FakeSock:
+        def settimeout(self, t: float):
+            timeouts_seen.append(t)
+
+    class _SlowDripResp:
+        status = 200
+        headers: dict[str, str] = {}
+        _connection = type("_Conn", (), {"sock": _FakeSock()})()
+
+        def read1(self, amt: int = 16384, decode_content: bool = True) -> bytes:
+            time.sleep(0.08)
+            return b"x"
+
+        def release_conn(self):
+            pass
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(
+        "pipeline.extractor.resolve_and_validate_target",
+        lambda u, allowed_hosts=(): (u, "93.184.216.34"),
+    )
+    monkeypatch.setattr(
+        "pipeline.extractor._pinned_urllib3_request",
+        lambda *a, **k: _SlowDripResp(),
+    )
+    start = time.monotonic()
+    with pytest.raises(TimeoutError):
+        safe_fetch_bytes("https://public.example/slow", read_timeout=5.0, total_timeout=0.15)
+    elapsed = time.monotonic() - start
+    assert elapsed < 1.0
+    assert timeouts_seen and timeouts_seen[0] <= 0.3
+
+
 def test_extract_article_text_blocks_rss_fallback_on_ssrf(monkeypatch):
     monkeypatch.setattr(
         "pipeline.extractor.validate_url_target",

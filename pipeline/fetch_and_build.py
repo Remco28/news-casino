@@ -275,7 +275,7 @@ def run_pass2_for_cluster(
             if call_metrics is not None:
                 call_metrics["provider_failures"] = provider_failures
             return clean, []
-        provider_failures += 1
+        # Editorial validation failures (e.g. short blurb) do NOT count as provider transport failures (N2).
         last_errors = errors
         if attempt + 1 < attempts:
             prompt = (
@@ -783,7 +783,7 @@ def cmd_generate(
 
         if clean is None:
             clusters_failed += 1
-            consec_failures += max(1, int(call_metrics.get("provider_failures", 1)))
+            consec_failures += int(call_metrics.get("provider_failures", 0))
             continue
 
         consec_failures = 0
