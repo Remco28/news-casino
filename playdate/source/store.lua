@@ -312,7 +312,7 @@ function Store.applyPendingEdition()
 
     Store.rebuildPools()
 
-    -- Automatically return to Daily Shoe when a new edition date arrives or Back Issues is empty.
+    -- Automatically return to Today's Wire when a new edition date arrives or Back Issues is empty.
     if Store.latestEditionDate ~= prevDate or (Store.meta.shoe_mode == "back" and #Store.backPool == 0) then
         Store.meta.shoe_mode = "daily"
     end

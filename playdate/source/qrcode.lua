@@ -6,10 +6,16 @@ import "CoreLibs/graphics"
 import "CoreLibs/timer"
 import "CoreLibs/qrcode"
 import "store"
+import "audio"
+import "ui"
 
 local gfx <const> = playdate.graphics
 
 QRCode = {}
+
+local PANEL_X <const> = 244
+local ENCODE_BUDGET_MS <const> = 18
+local HELP_LINES <const> = { "Point your phone", "camera at the code", "for the full story", "and its sources." }
 
 QRCode.active = false
 QRCode.story = nil
@@ -54,13 +60,24 @@ function QRCode.close()
     QRCode.errMsg = nil
 end
 
+-- CoreLibs encodes one small slice per timer tick, about 280 ticks (9 s) for our URLs.
+-- Run further slices while this frame has time left.
+local function developFaster()
+    local startMs = playdate.getCurrentTimeMilliseconds()
+    while QRCode.timer and playdate.getCurrentTimeMilliseconds() - startMs < ENCODE_BUDGET_MS do
+        QRCode.timer.timerEndedCallback(QRCode.timer)
+    end
+end
+
 function QRCode.update()
     if not QRCode.active then
         return false
     end
+    developFaster()
     -- Brief debounce on open so the opening press never immediately closes the modal.
     local ready = (playdate.getCurrentTimeMilliseconds() - QRCode.enteredMs) > 180
     if ready and (playdate.buttonJustPressed(playdate.kButtonA) or playdate.buttonJustPressed(playdate.kButtonB)) then
+        Audio.play("back")
         QRCode.close()
         return false
     end
@@ -75,29 +92,26 @@ function QRCode.draw()
     gfx.fillRect(0, 0, 400, 240)
     gfx.setColor(gfx.kColorBlack)
 
+    -- Deco side panel. Everything left of PANEL_X stays white: that is the quiet zone.
+    UI.image("reader/scan"):draw(PANEL_X, 0)
+    local cx <const> = PANEL_X + 78
+    for i = 1, #HELP_LINES do
+        UI.text(HELP_LINES[i], cx, 72 + (i - 1) * 16, "small", "white", UI.CENTER)
+    end
+    if QRCode.story then
+        UI.text("STORY", cx, 160, "small", "white", UI.CENTER)
+        UI.text(tostring(QRCode.story.id), cx, 176, "small", "white", UI.CENTER)
+    end
+    UI.text("A OR B  BACK", cx, 208, "bold", "white", UI.CENTER)
+
     if QRCode.image then
         local w, h = QRCode.image:getSize()
-        -- Place QR code on left-center with generous >= 26px white quiet zone on all 4 sides.
-        local qx = math.max(24, math.floor((236 - w) / 2))
-        local qy = math.max(24, math.floor((240 - h) / 2))
-        QRCode.image:draw(qx, qy)
-
-        -- Right-side caption panel (never intrudes on QR quiet zone).
-        local rx = math.max(qx + w + 22, 238)
-        gfx.drawLine(rx - 10, 28, rx - 10, 212)
-        gfx.drawText("*READ ON PHONE*", rx, 36)
-        gfx.drawTextInRect("Point your phone camera at the code to read the full multi-source article.", rx, 62, 390 - rx, 96)
-        if QRCode.story then
-            gfx.drawText("ID: " .. tostring(QRCode.story.id), rx, 166)
-        end
-        gfx.drawText("*[B/A]* Back", rx, 198)
+        QRCode.image:draw(math.floor((PANEL_X - w) / 2), math.floor((240 - h) / 2))
     elseif QRCode.errMsg then
-        gfx.drawTextAligned("*QR Error*", 200, 88, kTextAlignment.center)
-        gfx.drawTextAligned(QRCode.errMsg, 200, 114, kTextAlignment.center)
-        gfx.drawTextAligned("[A/B] Return to Story", 200, 150, kTextAlignment.center)
+        UI.text("QR ERROR", PANEL_X / 2, 100, "bold", "black", UI.CENTER)
+        UI.text(UI.truncate(QRCode.errMsg, PANEL_X - 24, "small"), PANEL_X / 2, 122, "small", "black", UI.CENTER)
     else
-        gfx.drawTextAligned("*Generating QR...*", 200, 102, kTextAlignment.center)
-        gfx.drawTextAligned("Preparing phone link", 200, 128, kTextAlignment.center)
+        UI.text("DEVELOPING...", PANEL_X / 2, 114, "bold", "black", UI.CENTER)
     end
 end
 

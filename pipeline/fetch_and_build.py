@@ -1388,7 +1388,7 @@ def cmd_seed_fixtures(cfg: dict[str, Any], *, also_populate_db: bool = True) -> 
         conn = db.init_db(fixture_state_dir)
         db.mark_synthetic_db(conn)
         # Seed a realistic 2-day fixture (30 today + 18 yesterday = 48 stories) so both
-        # Daily Shoe and Back Issues can be tested immediately in the web reader & Playdate!
+        # Today's Wire and Back Issues can be tested immediately in the web reader & Playdate!
         if not db.get_active_stories(conn, now_ts=now_ts):
             stories = build_synthetic_stories(48, now_ts)
             for s in stories:

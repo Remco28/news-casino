@@ -26,7 +26,7 @@ assertEq(Logic.isStoryExpired({ timestamp = now - 1209599 }, now), false, "1s be
 assertEq(Logic.isStoryExpired({ timestamp = now - 1209600 }, now), true, "exact expiry")
 assertEq(Logic.isStoryExpired({ timestamp = now - 2000000 }, 946684800), false, "unset clock never prunes")
 
--- 4. Daily Shoe vs Back Issues partition
+-- 4. Today's Wire vs Back Issues partition
 local stories = {
     { id = "261230-00000001", topic = "World", edition_date = "2026-12-30", timestamp = now - 600 },
     { id = "261230-00000002", topic = "Tech",  edition_date = "2026-12-30", timestamp = now - 600 },

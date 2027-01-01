@@ -1,0 +1,2 @@
+loopCount = 0
+frames = 1x3, 2x3, 3x3, 4x3, 5x3, 6x3

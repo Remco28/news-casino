@@ -10,7 +10,7 @@
 
 - **Backend (`pipeline/` on EliteDesk):** Scheduled Python 3.12 pipeline with an authoritative SQLite archive. Fetches curated RSS feeds (SSRF-hardened), triages and clusters duplicates with a fast LLM, extracts full article text via RSS + `trafilatura`, synthesizes dry 1990s AP/Reuters wire stories via a locked-down CLI LLM worker, sanitizes deterministically, and publishes static JSON + HTML to a single-commit orphan `gh-pages` branch.
 - **Companion Web Reader (`web/index.html` → `gh-pages` root):** Zero-build mobile-first static broadsheet hosted at `https://remco28.github.io/news-casino/` (`noindex, nofollow`). Scanning a Playdate QR code opens that exact synthesized article and its verified original source links.
-- **Playdate Client (`playdate/source/`):** Pure-Lua Playdate SDK 3.1.2 app with a **Daily Shoe** (~30 today's stories) plus **Back Issues** (days 2–14), 3–6h auto-sync cooldown, append-only clock-independent dismissal history, zero-scroll wire cards with on-demand built-in QR handoff, and **three tactile casino games**: **News Roulette**, **Headline Craps**, and **Headline Slots**.
+- **Playdate Client (`playdate/source/`):** Pure-Lua Playdate SDK 3.1.2 app with a **Today's Wire** (~30 today's stories) plus **Back Issues** (days 2–14), 3–6h auto-sync cooldown, append-only clock-independent dismissal history, zero-scroll wire cards with on-demand built-in QR handoff, and **three tactile casino games**: **News Roulette**, **Headline Craps**, and **Headline Slots**.
 
 ---
 
@@ -54,16 +54,19 @@ news-casino/
 │   └── index.html               # Single-file static mobile-first broadsheet (noindex, CSP)
 ├── playdate/
 │   ├── build.sh                 # WSL helper: compile with Linux pdc + stage for Windows Simulator
+│   ├── art/                     # Python that bakes every sprite, launcher card and sound (build-time only)
 │   └── source/
 │       ├── pdxinfo              # Bundle metadata
-│       ├── main.lua             # Scene manager, Lobby (Daily Shoe / Back Issues), System Menu
+│       ├── ui.lua               # Shared presentation kit: sprite cache, fonts, wrap, wipe, shake, coins, toast
+│       ├── images/ sounds/ fonts/ launcher/   # Baked assets (committed; images, sounds, launcher come from art/)
+│       ├── main.lua             # Scene manager, Lobby (Today's Wire / Back Issues), System Menu
 │       ├── store.lua            # Epoch offset, edition cache, append-only dismissed.log, Undo
 │       ├── sync.lua             # Cooldown + playdate.update() HTTPS state machine + deviceWillLock
-│       ├── audio.lua            # Synthesized ticks, dice clatter, slot reel locks, chimes
+│       ├── audio.lua            # Sample kit: wheel, dice, reel and lever foley, one struck bell; mute setting
 │       ├── reader.lua           # Zero-scroll wire card (scroll fallback), [A] Done [B] Keep [Up] QR
 │       ├── qrcode.lua           # On-demand CoreLibs/qrcode overlay with quiet zone
 │       └── games/
-│           ├── roulette.lua     # Screen-aligned filled slices, 24 pegs, spring flapper, dt physics
+│           ├── roulette.lua     # Screen-aligned filled slices, 24 pegs, ball + flapper, dt physics
 │           ├── craps.lua        # Accelerometer delta shake + A fallback, balanced 2d6 odds, Wildcard
 │           └── slots.lua        # Crank-pull 3-reel one-armed bandit with 6 custom 1-bit icons
 ├── fixtures/                    # Shared synthetic editions (30-story, 420-story, edge cases)
@@ -100,11 +103,12 @@ news-casino/
 
 ## 7. Playdate Client (`playdate/source/`)
 
-- **Daily Shoe + Back Issues:** Lobby defaults to the newest edition's unread stories (**Daily Shoe**, ~30 stories) so Frank hits a crisp **"Table's Closed"** ending each day, with an easy toggle to **Back Issues** (days 2–14 unread stories) when desired.
+- **Today's Wire + Back Issues:** Lobby defaults to the newest edition's unread stories (**Today's Wire**, ~30 stories) so Frank hits a crisp **"Table's Closed"** ending each day, with an easy toggle to **Back Issues** (days 2–14 unread stories) when desired. Lobby controls: **Left/Right** picks the game, **Up/Down** swaps the edition, **A** plays. With no edition on the device, **B** loads the demo wire. System Menu: **Sync Now**, **Undo last Done**, **Sound**.
+- **Look & Sound ("The Wire Room"):** 1930s art deco, black-dominant 1-bit, Limelight display lettering. All art is pre-baked by `playdate/art/build_art.py` and sound by `playdate/art/build_sounds.py`; no rotation or dithering of sprites at runtime. Coordinates shared by the art and the Lua (reel, box and wheel positions) must be changed in both. Sound is mechanical foley with a single struck bell for wins: no music. Full-length spins and rolls play out, and **A** skips to the result. Reduce Flashing steadies the lamps and win flashes.
 - **Sync & Lifecycle:** Immediate offline launch into Lobby with cached data. Auto-sync runs only if last successful sync is older than 4 hours (manual **"Sync Now"** in Lobby/System Menu always runs). Network connection creation happens strictly from `playdate.update()` (never inside `setEnabled` or input/menu callbacks so OS permission yields succeed). Bounded chunk reads (`<= getBytesAvailable()`, max 64 KB), `Accept-Encoding: identity`, `getError()` + HTTP status + `schema_version` validation, Wi-Fi disabled *before* decode, and pending edition swap deferred until Lobby. Full teardown in `deviceWillLock()`, `deviceWillSleep()`, and `gameWillTerminate()`.
 - **Clock-Independent Read-Once Persistence:** Edition stored in `stories` datastore; dismissals appended to tiny `dismissed.log` (~16 bytes/story) and pruned only against validated server `generated_at`. Supports `"Undo last Done"` in System Menu.
-- **Story Reader & QR:** Zero-scroll wire card (200–260 chars, automatic crank/D-pad scroll fallback on overflow), `*`/`_` markup escaping, **`[A] Done`**, **`[B] Keep Unread`**, **`[Up/Right] QR`**, plus scene-entry button debounce. On-demand `CoreLibs/qrcode` generation (`playdate.timer.updateTimers()` pumped every frame) centered on white with >= 4-module quiet zone and caption beside the code, using hardcoded `https://remco28.github.io/news-casino/` base URL.
+- **Story Reader & QR:** Zero-scroll wire card (200–260 chars, automatic crank/D-pad scroll fallback on overflow), `*`/`_` markup escaping, **`[A] Done`**, **`[B] Keep Unread`**, **`[Up/Right] QR`**, plus scene-entry button debounce. On-demand `CoreLibs/qrcode` generation (`playdate.timer.updateTimers()` pumped every frame, plus extra encoder slices within an 18 ms frame budget, since the SDK alone takes about 9 s) centered on white with >= 4-module quiet zone and caption beside the code, using hardcoded `https://remco28.github.io/news-casino/` base URL.
 - **Three Casino Games:**
-  - **News Roulette:** Screen-aligned `fillEllipseInRect` + 6 distinct `setPattern` fills (zero rotation shimmer), 24 evenly spaced pegs, springy top flapper, right-side topic legend highlighting the active slice, `dt`-scaled crank velocity + A-button fallback, minimum launch threshold.
+  - **News Roulette:** Screen-aligned `fillEllipseInRect` + 6 distinct `setPattern` fills (zero rotation shimmer), 24 evenly spaced pegs, ivory ball that counter-orbits and drops under a springy top flapper, right-side topic legend highlighting the active slice, `dt`-scaled crank velocity + A-button fallback, minimum launch threshold.
   - **Headline Craps:** Accelerometer delta shake (`startAccelerometer`/`stopAccelerometer` strictly scoped to scene + lock/unlock) + A-button fallback, animated 2d6 dice, balanced 6-topic bell curve (`7,3 / 8,10 / 6,11 / 9 / 5 / 4` + Wildcard `2,12`), clean random Wildcard when rolled topic is empty.
   - **Headline Slots:** Crank-pull lever + A-button fallback, 3 reels locking left-to-right with 6 custom 1-bit pixel topic icons; 3-of-a-kind (`JACKPOT!`) or 2-of-a-kind (`MATCH!`) deals a story from the matched topic, while a 3-way mismatch lets you pick any of the 3 landed topics (`Left / Up / Right`, or `A` for center).

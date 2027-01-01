@@ -7,6 +7,7 @@ import "CoreLibs/qrcode"
 import "logic"
 import "store"
 import "sync"
+import "ui"
 import "audio"
 import "qrcode"
 import "reader"
@@ -16,11 +17,10 @@ import "games/slots"
 
 local gfx <const> = playdate.graphics
 
-local GAMES <const> = {
-    { id = "roulette", name = "News Roulette",  desc = "Crank the 6-topic wheel" },
-    { id = "craps",    name = "Headline Craps", desc = "Shake 2d6 bell-curve dice" },
-    { id = "slots",    name = "Headline Slots", desc = "Pull lever · 3 topic reels" },
-}
+local GAMES <const> = { "roulette", "craps", "slots" }
+local BAY_X <const> = { 4, 134, 264 }          -- left edge of each lit bay sprite
+local BAY_FPS <const> = 12
+local DOOR_TIME <const> = 0.6
 
 local scene = "LOBBY"        -- LOBBY | ROULETTE | CRAPS | SLOTS | READER
 local returnGame = "ROULETTE"
@@ -29,6 +29,8 @@ local lastKeptId = nil
 local lastFrameMs = 0
 local toastMsg = nil
 local toastUntilMs = 0
+local doorT = 0              -- the launch doors slide open over the first lobby frames
+local baySinceMs = 0
 
 local function showToast(msg, durationMs)
     toastMsg = msg
@@ -47,6 +49,7 @@ local function enterLobby()
     end
 
     scene = "LOBBY"
+    UI.wipe()
     if Store.hasPendingEdition() then
         local _, needsFollowupRefresh = Store.applyPendingEdition()
         showToast("Edition updated!", 1600)
@@ -69,6 +72,7 @@ local function openStoryReader(story, fromScene)
     end
 
     scene = "READER"
+    UI.wipe()
     Reader.open(story, function(action, finishedStory)
         if action == "keep" then
             lastKeptId = finishedStory.id
@@ -76,13 +80,14 @@ local function openStoryReader(story, fromScene)
             lastKeptId = nil
         end
 
-        -- If active shoe is now empty, celebrate in Lobby!
+        -- If active edition is now empty, celebrate in Lobby!
         if #Store.getActivePool() == 0 then
             enterLobby()
             return
         end
 
         -- Otherwise return directly to the active casino game.
+        UI.wipe()
         if returnGame == "ROULETTE" then
             scene = "ROULETTE"
             Roulette.enter(function(s) openStoryReader(s, "ROULETTE") end, enterLobby, lastKeptId)
@@ -102,15 +107,16 @@ local function launchSelectedGame()
     if #Store.getActivePool() == 0 then
         return
     end
-    local g = GAMES[selectedGameIdx]
-    Audio.uiBlip()
-    if g.id == "roulette" then
+    local game = GAMES[selectedGameIdx]
+    Audio.play("select")
+    UI.wipe()
+    if game == "roulette" then
         scene = "ROULETTE"
         Roulette.enter(function(s) openStoryReader(s, "ROULETTE") end, enterLobby, lastKeptId)
-    elseif g.id == "craps" then
+    elseif game == "craps" then
         scene = "CRAPS"
         Craps.enter(function(s) openStoryReader(s, "CRAPS") end, enterLobby, lastKeptId)
-    elseif g.id == "slots" then
+    elseif game == "slots" then
         scene = "SLOTS"
         Slots.enter(function(s) openStoryReader(s, "SLOTS") end, enterLobby, lastKeptId)
     end
@@ -142,20 +148,32 @@ local function setupSystemMenu()
             showToast("Nothing to undo", 1400)
         end
     end)
-    menu:addMenuItem("Load Demo Wire", function()
-        if Store.loadDemoEdition() then
-            enterLobby()
-            showToast("Demo edition loaded", 1800)
-        else
-            showToast("No demo bundled", 1500)
+    -- Playdate allows three items. The demo wire stays on [B] while no edition is loaded.
+    menu:addCheckmarkMenuItem("Sound", Audio.enabled, function(on)
+        Audio.setEnabled(on)
+        if on then
+            Audio.play("nav")
         end
     end)
+end
+
+local function selectGame(step)
+    selectedGameIdx = (selectedGameIdx - 1 + step) % #GAMES + 1
+    baySinceMs = playdate.getCurrentTimeMilliseconds()
+    Audio.play("nav", 1, 0.94 + selectedGameIdx * 0.05)
+end
+
+local function switchShoe(mode)
+    Store.setShoeMode(mode)
+    Audio.play("paper", 1.4)
+    Audio.play("nav", 0.7)
 end
 
 local function updateLobby()
     if Store.hasPendingEdition() then
         local _, needsFollowupRefresh = Store.applyPendingEdition()
         showToast("New wire synced!", 1600)
+        Audio.play("ding")
         -- Only re-sync immediately when a deferred download aged past cooldown under a plausible clock.
         if needsFollowupRefresh and Sync.state == "IDLE" then
             Sync.request(false)
@@ -165,33 +183,32 @@ local function updateLobby()
     local dailyCount = Store.getDailyCount()
     local backCount = Store.getBackCount()
 
-    -- Toggle between Daily Shoe and Back Issues with Left / Right.
-    if backCount > 0 or Store.getShoeMode() == "back" then
-        if playdate.buttonJustPressed(playdate.kButtonLeft) and Store.getShoeMode() ~= "daily" then
-            Store.setShoeMode("daily")
-            Audio.uiBlip()
-        elseif playdate.buttonJustPressed(playdate.kButtonRight) and backCount > 0 and Store.getShoeMode() ~= "back" then
-            Store.setShoeMode("back")
-            Audio.uiBlip()
+    -- Up / Down swaps between Today's Wire and Back Issues.
+    local mode = Store.getShoeMode()
+    if playdate.buttonJustPressed(playdate.kButtonUp) or playdate.buttonJustPressed(playdate.kButtonDown) then
+        if mode == "back" then
+            switchShoe("daily")
+        elseif backCount > 0 then
+            switchShoe("back")
+        else
+            Audio.play("back")
+            showToast("No back issues yet", 1400)
         end
     end
 
-    local activePool = Store.getActivePool()
-    if #activePool == 0 then
+    if #Store.getActivePool() == 0 then
         if playdate.buttonJustPressed(playdate.kButtonA) then
             if Store.getShoeMode() == "daily" and backCount > 0 then
-                Store.setShoeMode("back")
-                Audio.uiBlip()
+                switchShoe("back")
             elseif Store.getShoeMode() == "back" and dailyCount > 0 then
-                Store.setShoeMode("daily")
-                Audio.uiBlip()
+                switchShoe("daily")
             else
                 Sync.request(true)
-                Audio.uiBlip()
+                Audio.play("select")
             end
         elseif not Store.hasEdition() and playdate.buttonJustPressed(playdate.kButtonB) then
             if Store.loadDemoEdition() then
-                Audio.winChime()
+                Audio.play("ding")
                 showToast("Demo wire loaded!", 1600)
             else
                 showToast("No demo bundled", 1500)
@@ -200,136 +217,109 @@ local function updateLobby()
         return
     end
 
-    if playdate.buttonJustPressed(playdate.kButtonUp) then
-        selectedGameIdx = selectedGameIdx - 1
-        if selectedGameIdx < 1 then selectedGameIdx = #GAMES end
-        Audio.uiBlip()
-    elseif playdate.buttonJustPressed(playdate.kButtonDown) then
-        selectedGameIdx = selectedGameIdx + 1
-        if selectedGameIdx > #GAMES then selectedGameIdx = 1 end
-        Audio.uiBlip()
+    if playdate.buttonJustPressed(playdate.kButtonLeft) then
+        selectGame(-1)
+    elseif playdate.buttonJustPressed(playdate.kButtonRight) then
+        selectGame(1)
     elseif playdate.buttonJustPressed(playdate.kButtonA) then
         launchSelectedGame()
     end
 end
 
-local function drawLobby()
-    gfx.setColor(gfx.kColorWhite)
-    gfx.fillRect(0, 0, 400, 240)
-    gfx.setColor(gfx.kColorBlack)
-
-    -- Inverted top casino marquee
-    gfx.fillRect(0, 0, 400, 26)
-    gfx.setImageDrawMode(gfx.kDrawModeFillWhite)
-    gfx.drawText("*NEWS CASINO*", 12, 5)
+-- Sync / demo / stale-edition badge, or nil when there is nothing worth saying.
+local function statusBadge()
     local badge = Sync.statusText
-    local stale = Store.getEditionAgeText()
-    local isNominalBadge = (badge == nil or badge == "" or badge == "Cached" or badge == "Synced")
-    if Store.isDemo and isNominalBadge and not Sync.isActive() then
-        badge = "Demo"
-    elseif stale and isNominalBadge and not Sync.isActive() then
-        badge = stale
+    local nominal = (badge == nil or badge == "" or badge == "Cached" or badge == "Synced")
+    if nominal and not Sync.isActive() then
+        if Store.isDemo then
+            return "Demo"
+        end
+        return Store.getEditionAgeText() or ((badge == "Synced") and badge or nil)
     end
-    if badge and #badge > 0 then
-        gfx.drawTextAligned(badge, 388, 5, kTextAlignment.right)
-    end
-    gfx.setImageDrawMode(gfx.kDrawModeCopy)
+    return badge
+end
 
-    -- Shoe selector bar (Daily Shoe vs Back Issues)
+local function drawShoeTab(x, title, line, active)
+    UI.image(active and "lobby/tab-on" or "lobby/tab-off"):draw(x, 193)
+    local ink = active and "black" or "white"
+    UI.text(title, x + 40, 196, "bold", ink)
+    UI.text(line, x + 40, 209, "small", ink)
+end
+
+local function drawNotice(plaque, line, hintB, hintA)
+    UI.image(plaque):draw(36, 38)
+    UI.text(line, 200, 124, "bold", "white", UI.CENTER)
+    if hintB then
+        UI.text("B  " .. hintB, 64, 150, "bold", "white")
+        UI.text("A  " .. hintA, 336, 150, "bold", "white", UI.RIGHT)
+    else
+        UI.text("A  " .. hintA, 200, 150, "bold", "white", UI.CENTER)
+    end
+end
+
+local function drawLobby()
     local dailyCount = Store.getDailyCount()
     local backCount = Store.getBackCount()
     local mode = Store.getShoeMode()
-    local activePool = Store.getActivePool()
+    local open = #Store.getActivePool() > 0
 
-    gfx.drawLine(0, 52, 400, 52)
-    if mode == "daily" then
-        gfx.fillRoundRect(10, 31, 184, 18, 2)
-        gfx.setImageDrawMode(gfx.kDrawModeFillWhite)
-        gfx.drawTextAligned("*DAILY SHOE (" .. dailyCount .. ")*", 102, 33, kTextAlignment.center)
-        gfx.setImageDrawMode(gfx.kDrawModeCopy)
-        gfx.drawTextAligned("Back Issues (" .. backCount .. ")", 298, 33, kTextAlignment.center)
-    else
-        gfx.drawTextAligned("Daily Shoe (" .. dailyCount .. ")", 102, 33, kTextAlignment.center)
-        gfx.fillRoundRect(206, 31, 184, 18, 2)
-        gfx.setImageDrawMode(gfx.kDrawModeFillWhite)
-        gfx.drawTextAligned("*BACK ISSUES (" .. backCount .. ")*", 298, 33, kTextAlignment.center)
-        gfx.setImageDrawMode(gfx.kDrawModeCopy)
+    UI.image("lobby/floor"):draw(0, 0)
+    if open then
+        local bay = UI.table("lobby/bay" .. selectedGameIdx)
+        local frame = math.floor((playdate.getCurrentTimeMilliseconds() - baySinceMs) * BAY_FPS / 1000)
+        bay:drawImage(frame % #bay + 1, BAY_X[selectedGameIdx], 45)
     end
+    UI.table("lobby/signbulbs"):drawImage(UI.tick(open and 10 or 3) % 3 + 1, 56, 35)
 
-    -- Empty state screens (spatially matched: [B] left, [A] right)
+    drawShoeTab(8, "TODAY'S WIRE", (dailyCount == 0) and "All read" or (dailyCount .. " to read"), mode == "daily")
+    drawShoeTab(204, "BACK ISSUES", (backCount == 0) and "All read" or (backCount .. " to read"), mode == "back")
+
     if not Store.hasEdition() then
-        gfx.drawTextAligned("*NO EDITION YET*", 200, 80, kTextAlignment.center)
-        gfx.drawTextInRect(
-            "Press [B] to play the bundled Demo Wire, or [A] to sync the live wire over Wi-Fi.",
-            32, 106, 336, 48, nil, nil, kTextAlignment.center
-        )
-        gfx.drawRoundRect(34, 166, 156, 28, 3)
-        gfx.drawTextAligned("*[B] Load Demo*", 112, 173, kTextAlignment.center)
-
-        gfx.fillRoundRect(210, 166, 156, 28, 3)
-        gfx.setImageDrawMode(gfx.kDrawModeFillWhite)
-        gfx.drawTextAligned("*[A] Sync Now*", 288, 173, kTextAlignment.center)
-        gfx.setImageDrawMode(gfx.kDrawModeCopy)
-        return
-    end
-
-    if #activePool == 0 then
-        gfx.drawTextAligned("*TABLE'S CLOSED*", 200, 84, kTextAlignment.center)
+        drawNotice("lobby/nowire", "Get today's news, or try the demo.", "DEMO", "SYNC")
+    elseif not open then
         if mode == "daily" and backCount > 0 then
-            gfx.drawTextAligned("Today's edition is complete.", 200, 110, kTextAlignment.center)
-            gfx.fillRoundRect(92, 144, 216, 26, 3)
-            gfx.setImageDrawMode(gfx.kDrawModeFillWhite)
-            gfx.drawTextAligned("*[A] Play Back Issues (" .. backCount .. ")*", 200, 150, kTextAlignment.center)
-            gfx.setImageDrawMode(gfx.kDrawModeCopy)
+            drawNotice("lobby/closed", "Today's edition is complete.", nil, "PLAY BACK ISSUES")
         elseif mode == "back" and dailyCount > 0 then
-            gfx.drawTextAligned("Back issues are complete.", 200, 110, kTextAlignment.center)
-            gfx.fillRoundRect(92, 144, 216, 26, 3)
-            gfx.setImageDrawMode(gfx.kDrawModeFillWhite)
-            gfx.drawTextAligned("*[A] Play Daily Shoe (" .. dailyCount .. ")*", 200, 150, kTextAlignment.center)
-            gfx.setImageDrawMode(gfx.kDrawModeCopy)
+            drawNotice("lobby/closed", "Back issues are complete.", nil, "PLAY TODAY'S WIRE")
         else
-            gfx.drawTextAligned("You're all caught up. See you tomorrow.", 200, 110, kTextAlignment.center)
-            gfx.fillRoundRect(126, 148, 148, 26, 3)
-            gfx.setImageDrawMode(gfx.kDrawModeFillWhite)
-            gfx.drawTextAligned("*[A] Sync Now*", 200, 154, kTextAlignment.center)
-            gfx.setImageDrawMode(gfx.kDrawModeCopy)
+            drawNotice("lobby/closed", "All caught up. See you tomorrow.", nil, "SYNC NOW")
         end
+    end
+
+    local hint = open and "LEFT/RIGHT game" or ""
+    if backCount > 0 or mode == "back" then
+        hint = (open and (hint .. "   ") or "") .. "UP/DOWN edition"
+    end
+    UI.text(hint, 10, 227, "small", "white")
+    local badge = statusBadge()
+    if badge then
+        UI.text(badge, 262, 227, "small", "white", UI.CENTER)
+    end
+    if open then
+        UI.text("A  PLAY", 390, 226, "bold", "white", UI.RIGHT)
+    end
+end
+
+-- The launcher's last frame is these doors shut, so the app appears to open straight from it.
+local function drawDoors(dt)
+    if doorT >= DOOR_TIME then
         return
     end
-
-    -- 3-game selector cards
-    for i = 1, #GAMES do
-        local g = GAMES[i]
-        local y = 62 + (i - 1) * 50
-        local selected = (i == selectedGameIdx)
-        if selected then
-            gfx.fillRoundRect(14, y, 372, 42, 3)
-            gfx.setImageDrawMode(gfx.kDrawModeFillWhite)
-            gfx.drawText("*" .. g.name .. "*", 28, y + 6)
-            gfx.drawText(g.desc, 28, y + 23)
-            gfx.drawTextAligned("*PLAY >*", 374, y + 13, kTextAlignment.right)
-            gfx.setImageDrawMode(gfx.kDrawModeCopy)
-        else
-            gfx.drawRoundRect(14, y, 372, 42, 3)
-            gfx.drawText("*" .. g.name .. "*", 28, y + 6)
-            gfx.drawText(g.desc, 28, y + 23)
-        end
+    if doorT == 0 then
+        Audio.play("doors")
     end
-
-    -- Footer controls (D-pad left, A right)
-    gfx.drawLine(0, 218, 400, 218)
-    if backCount > 0 then
-        gfx.drawText("[Up/Dn] Game  [</>] Shoe", 10, 222)
-    else
-        gfx.drawText("[Up/Dn] Select Game", 10, 222)
-    end
-    gfx.drawTextAligned("*[A]* Play", 390, 222, kTextAlignment.right)
+    doorT = doorT + math.min(dt, 0.05)
+    local u = math.min(1, doorT / DOOR_TIME)
+    local slide = math.floor(200 * u * u * (3 - 2 * u))
+    UI.image("common/door-left"):draw(-slide, 0)
+    UI.image("common/door-right"):draw(200 + slide, 0)
 end
 
 -- Boot initialization
 local function initApp()
     math.randomseed(playdate.getSecondsSinceEpoch())
     playdate.display.setRefreshRate(30)
+    UI.init()
     Audio.init()
     Store.init()
     setupSystemMenu()
@@ -346,7 +336,7 @@ function playdate.update()
     local dt = math.max(0.001, (nowMs - lastFrameMs) / 1000.0)
     lastFrameMs = nowMs
 
-    -- Required every frame for CoreLibs/qrcode and Audio win chimes.
+    -- Required every frame for CoreLibs/qrcode.
     playdate.timer.updateTimers()
 
     -- Advance networking state machine from update() (safe for OS permission coroutine yield).
@@ -372,22 +362,22 @@ function playdate.update()
 
     -- Transient toast overlay
     if toastMsg and nowMs < toastUntilMs then
-        local tw = gfx.getTextSize("*" .. toastMsg .. "*") + 24
-        local tx = math.floor((400 - tw) / 2)
-        gfx.setColor(gfx.kColorWhite)
-        gfx.fillRoundRect(tx - 2, 192, tw + 4, 24, 3)
-        gfx.setColor(gfx.kColorBlack)
-        gfx.fillRoundRect(tx, 194, tw, 20, 2)
-        gfx.setImageDrawMode(gfx.kDrawModeFillWhite)
-        gfx.drawTextAligned("*" .. toastMsg .. "*", 200, 196, kTextAlignment.center)
-        gfx.setImageDrawMode(gfx.kDrawModeCopy)
+        UI.drawToast(toastMsg)
     else
         toastMsg = nil
     end
+    UI.finishFrame()
+    drawDoors(dt)
+end
+
+function playdate.gameWillPause()
+    Audio.stopLoops()
+    UI.calm = playdate.getReduceFlashing and playdate.getReduceFlashing() or false
 end
 
 -- Lifecycle hooks (lock button fires deviceWillLock; low battery fires deviceWillSleep).
 function playdate.deviceWillLock()
+    Audio.stopLoops()
     Sync.onLock()
     if scene == "CRAPS" then
         Craps.onLock()
@@ -427,6 +417,7 @@ function playdate.deviceDidUnlock()
 end
 
 function playdate.deviceWillSleep()
+    Audio.stopLoops()
     Sync.onLock()
     if scene == "CRAPS" then
         Craps.onLock()

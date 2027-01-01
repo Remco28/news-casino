@@ -57,7 +57,7 @@ def test_daily_30_fixture_has_30_unique_stories_balanced_across_6_topics():
 
 def test_stress_420_fixture_stays_well_under_playdate_budget():
     data = _validate_playdate_fixture(FIXTURES_DIR / "stress-420.json", expected_count=420, max_bytes=350_000)
-    # Must span multiple days so Daily Shoe vs Back Issues can be exercised at full scale.
+    # Must span multiple days so Today's Wire vs Back Issues can be exercised at full scale.
     dates = {s["edition_date"] for s in data["stories"]}
     assert len(dates) >= 10
 

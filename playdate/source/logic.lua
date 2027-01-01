@@ -146,7 +146,7 @@ function Logic.findLatestEditionDate(stories)
     return latest
 end
 
--- Partition unread, unexpired stories into Daily Shoe (newest edition_date) and Back Issues.
+-- Partition unread, unexpired stories into Today's Wire (newest edition_date) and Back Issues.
 function Logic.partitionPools(stories, dismissedMap, nowUnix)
     local daily = {}
     local back = {}
