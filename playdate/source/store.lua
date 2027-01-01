@@ -20,6 +20,7 @@ Store.meta = {
     last_sync = 0,
     shoe_mode = "daily",     -- "daily" | "back"
 }
+Store.metaDirty = false
 Store.dismissed = {}         -- { [id] = true } persisted live dismissals
 Store.demoDismissed = {}     -- { [id] = true } ephemeral in-memory demo dismissals
 Store.dismissedLogHasUndos = false
@@ -202,8 +203,12 @@ local function rewriteDismissedLog(serverGeneratedAt)
     end
 end
 
-function Store.saveMeta()
-    playdate.datastore.write(Store.meta, Store.META_FILE, false)
+function Store.saveMeta(force)
+    if not force and not Store.metaDirty then
+        return
+    end
+    Store.metaDirty = false
+    pcall(playdate.datastore.write, Store.meta, Store.META_FILE, false)
 end
 
 function Store.rebuildPools()
@@ -236,7 +241,8 @@ function Store.init()
     Store.rebuildPools()
     if Store.meta.shoe_mode == "back" and #Store.backPool == 0 then
         Store.meta.shoe_mode = "daily"
-        Store.saveMeta()
+        Store.metaDirty = true
+        Store.saveMeta(true)
     end
 end
 
@@ -310,7 +316,8 @@ function Store.applyPendingEdition()
     if Store.latestEditionDate ~= prevDate or (Store.meta.shoe_mode == "back" and #Store.backPool == 0) then
         Store.meta.shoe_mode = "daily"
     end
-    Store.saveMeta()
+    Store.metaDirty = true
+    Store.saveMeta(true)
 
     local needsFollowupRefresh = (
         Logic.isClockPlausible(now)
@@ -339,9 +346,12 @@ end
 
 function Store.setShoeMode(mode)
     if mode == "daily" or mode == "back" then
-        Store.meta.shoe_mode = mode
-        if not Store.isDemo then
-            Store.saveMeta()
+        if Store.meta.shoe_mode ~= mode then
+            Store.meta.shoe_mode = mode
+            if not Store.isDemo then
+                Store.metaDirty = true
+                Store.saveMeta(true)
+            end
         end
     end
 end

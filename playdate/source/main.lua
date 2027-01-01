@@ -439,10 +439,10 @@ end
 function playdate.gameWillTerminate()
     Sync.onTerminate()
     if scene == "CRAPS" then
-        Craps.exit()
+        pcall(Craps.exit)
     end
-    QRCode.close()
+    pcall(QRCode.close)
     if not Store.isDemo then
-        Store.saveMeta()
+        Store.saveMeta(false)
     end
 end

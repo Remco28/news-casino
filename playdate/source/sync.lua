@@ -31,6 +31,7 @@ Sync.startedMs = 0
 Sync.wifiStartedMs = 0
 Sync.wifiReady = false
 Sync.wifiRequested = false
+Sync.wifiShutdownDelay = 0
 Sync.wifiErr = nil
 Sync.requestDone = false
 Sync.requestErr = nil
@@ -57,11 +58,13 @@ local function closeNetwork()
             conn:close()
         end)
     end
-    if Sync.wifiRequested and playdate.network and playdate.network.setEnabled then
+    -- On Simulator, skip playdate.network.setEnabled(false) (triggers Windows Simulator 3.1.x exit crash).
+    -- On hardware, wait 3 frames after conn:close() so TLS close_notify drains before powering down Wi-Fi.
+    if Sync.wifiRequested and not playdate.isSimulator then
+        Sync.wifiShutdownDelay = 3
+    else
         Sync.wifiRequested = false
-        pcall(function()
-            playdate.network.setEnabled(false)
-        end)
+        Sync.wifiShutdownDelay = 0
     end
 end
 
@@ -89,19 +92,13 @@ function Sync.onLock()
     Sync.abort("Paused")
 end
 
--- Non-blocking teardown for gameWillTerminate(): never call blocking network close/setEnabled
+-- Non-blocking teardown for gameWillTerminate(): never call native C network methods
 -- while the OS or Windows Simulator is already shutting down.
 function Sync.onTerminate()
     Sync.attemptId = Sync.attemptId + 1
-    if Sync.conn then
-        pcall(function()
-            Sync.conn:setRequestCallback(nil)
-            Sync.conn:setRequestCompleteCallback(nil)
-            Sync.conn:setConnectionClosedCallback(nil)
-        end)
-        Sync.conn = nil
-    end
+    Sync.conn = nil
     Sync.wifiRequested = false
+    Sync.wifiShutdownDelay = 0
     Sync.chunks = nil
     Sync.rawBody = nil
     Sync.state = "IDLE"
@@ -186,6 +183,18 @@ end
 -- Must be called once per frame from playdate.update().
 -- canDecodeNow should be true in Lobby / idle screens so decoding never hitches a spin.
 function Sync.update(canDecodeNow)
+    if Sync.wifiShutdownDelay > 0 and Sync.state == "IDLE" then
+        Sync.wifiShutdownDelay = Sync.wifiShutdownDelay - 1
+        if Sync.wifiShutdownDelay == 0 and Sync.wifiRequested then
+            Sync.wifiRequested = false
+            if not playdate.isSimulator and playdate.network and playdate.network.setEnabled then
+                pcall(function()
+                    playdate.network.setEnabled(false)
+                end)
+            end
+        end
+    end
+
     if Sync.state == "IDLE" then
         return
     end
@@ -197,6 +206,13 @@ function Sync.update(canDecodeNow)
     end
 
     if Sync.state == "REQUEST_WIFI" then
+        Sync.wifiShutdownDelay = 0
+        -- Simulator has no physical Wi-Fi radio; skip setEnabled(true) to avoid Windows Simulator teardown bugs.
+        if playdate.isSimulator then
+            Sync.wifiReady = true
+            Sync.state = "OPEN_HTTP"
+            return
+        end
         local myAttempt = Sync.attemptId
         Sync.state = "WAIT_WIFI"
         Sync.wifiStartedMs = nowMs()
