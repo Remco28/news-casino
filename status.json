@@ -1,0 +1,195 @@
+{
+  "schema_version": 1,
+  "last_run": 1798777439,
+  "edition_at": 1798777439,
+  "status": "ok",
+  "llm_provider": "claude_cli",
+  "stories_added": 24,
+  "clusters_attempted": 24,
+  "clusters_failed": 0,
+  "total_active_stories": 24,
+  "playdate_story_count": 24,
+  "playdate_json_bytes": 10447,
+  "feeds": [
+    {
+      "name": "BBC World",
+      "topic": "World",
+      "fetched": 5,
+      "skipped_old": 0,
+      "skipped_seen": 0,
+      "extracted": 4,
+      "failed": 1,
+      "error": null
+    },
+    {
+      "name": "NPR World",
+      "topic": "World",
+      "fetched": 5,
+      "skipped_old": 0,
+      "skipped_seen": 0,
+      "extracted": 3,
+      "failed": 0,
+      "error": null
+    },
+    {
+      "name": "DW World",
+      "topic": "World",
+      "fetched": 4,
+      "skipped_old": 0,
+      "skipped_seen": 0,
+      "extracted": 2,
+      "failed": 0,
+      "error": null
+    },
+    {
+      "name": "PBS NewsHour Politics",
+      "topic": "Politics",
+      "fetched": 5,
+      "skipped_old": 0,
+      "skipped_seen": 0,
+      "extracted": 4,
+      "failed": 0,
+      "error": null
+    },
+    {
+      "name": "Politico Congress",
+      "topic": "Politics",
+      "fetched": 3,
+      "skipped_old": 27,
+      "skipped_seen": 0,
+      "extracted": 3,
+      "failed": 0,
+      "error": null
+    },
+    {
+      "name": "BBC US & Canada",
+      "topic": "Politics",
+      "fetched": 4,
+      "skipped_old": 0,
+      "skipped_seen": 1,
+      "extracted": 2,
+      "failed": 0,
+      "error": null
+    },
+    {
+      "name": "Ars Technica",
+      "topic": "Tech",
+      "fetched": 5,
+      "skipped_old": 0,
+      "skipped_seen": 0,
+      "extracted": 0,
+      "failed": 0,
+      "error": null
+    },
+    {
+      "name": "The Register",
+      "topic": "Tech",
+      "fetched": 4,
+      "skipped_old": 0,
+      "skipped_seen": 0,
+      "extracted": 1,
+      "failed": 0,
+      "error": null
+    },
+    {
+      "name": "BBC Technology",
+      "topic": "Tech",
+      "fetched": 4,
+      "skipped_old": 0,
+      "skipped_seen": 1,
+      "extracted": 3,
+      "failed": 0,
+      "error": null
+    },
+    {
+      "name": "BBC Business",
+      "topic": "Business",
+      "fetched": 5,
+      "skipped_old": 0,
+      "skipped_seen": 2,
+      "extracted": 2,
+      "failed": 0,
+      "error": null
+    },
+    {
+      "name": "NPR Business",
+      "topic": "Business",
+      "fetched": 5,
+      "skipped_old": 0,
+      "skipped_seen": 0,
+      "extracted": 1,
+      "failed": 0,
+      "error": null
+    },
+    {
+      "name": "Quanta Magazine",
+      "topic": "Science",
+      "fetched": 0,
+      "skipped_old": 0,
+      "skipped_seen": 0,
+      "extracted": 0,
+      "failed": 0,
+      "error": "ValueError: fetch failed"
+    },
+    {
+      "name": "NASA Breaking News",
+      "topic": "Science",
+      "fetched": 0,
+      "skipped_old": 0,
+      "skipped_seen": 0,
+      "extracted": 0,
+      "failed": 0,
+      "error": "ValueError: fetch failed"
+    },
+    {
+      "name": "BBC Science",
+      "topic": "Science",
+      "fetched": 4,
+      "skipped_old": 0,
+      "skipped_seen": 2,
+      "extracted": 2,
+      "failed": 0,
+      "error": null
+    },
+    {
+      "name": "New Jersey Monitor",
+      "topic": "Local",
+      "fetched": 0,
+      "skipped_old": 0,
+      "skipped_seen": 0,
+      "extracted": 0,
+      "failed": 0,
+      "error": "ValueError: fetch failed"
+    },
+    {
+      "name": "Gothamist",
+      "topic": "Local",
+      "fetched": 4,
+      "skipped_old": 0,
+      "skipped_seen": 0,
+      "extracted": 4,
+      "failed": 0,
+      "error": null
+    },
+    {
+      "name": "NJ 101.5",
+      "topic": "Local",
+      "fetched": 0,
+      "skipped_old": 0,
+      "skipped_seen": 0,
+      "extracted": 0,
+      "failed": 0,
+      "error": "ValueError: fetch failed"
+    },
+    {
+      "name": "Patch NJ",
+      "topic": "Local",
+      "fetched": 3,
+      "skipped_old": 0,
+      "skipped_seen": 0,
+      "extracted": 0,
+      "failed": 0,
+      "error": null
+    }
+  ]
+}
